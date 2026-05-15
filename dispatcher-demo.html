@@ -1,0 +1,2594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>McCarthy Tire · Field Service Hub · Dispatcher Demo</title>
+  <meta name="theme-color" content="#C8102E" />
+  <meta name="description" content="Interactive simulator of the dispatcher Create-Work-Order flow. Mock data, no backend." />
+
+  <script>
+    window.tailwindConfig = {
+      theme: {
+        extend: {
+          colors: {
+            brand: { 50:'#fdebee',100:'#fbd0d7',200:'#f4a5b1',300:'#ea7283',400:'#d8425a',500:'#cf1f3a',600:'#C8102E',700:'#a40d24',800:'#82091c',900:'#5e0613' }
+          },
+          fontFamily: { sans: ['ui-sans-serif','system-ui','-apple-system','Segoe UI','Roboto','Helvetica','Arial','sans-serif'], mono: ['ui-monospace','SFMono-Regular','Menlo','Consolas','monospace'] }
+        }
+      }
+    };
+  </script>
+  <script src="https://cdn.tailwindcss.com/3.4.1"></script>
+  <script>tailwind.config = window.tailwindConfig;</script>
+
+  <style>
+    html, body { height: 100%; }
+    body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+    *:focus { outline: none; }
+    input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 2px rgb(200 16 46 / 0.18); border-color: #C8102E; }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    .panel { background: white; border: 1px solid #e2e8f0; border-radius: 10px; }
+    .field-label { display:block; font-size:0.75rem; font-weight:600; text-transform:uppercase; letter-spacing:0.04em; color:#475569; margin-bottom:6px; }
+    .field-input { width:100%; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.875rem; color:#0f172a; background:white; transition:border-color 0.15s, box-shadow 0.15s; }
+    .field-input:disabled { background:#f8fafc; color:#64748b; cursor:not-allowed; }
+    .field-error { color:#e11d48; font-size:0.75rem; margin-top:4px; }
+    .step-circle { width:32px; height:32px; border-radius:9999px; display:flex; align-items:center; justify-content:center; font-size:0.75rem; font-weight:600; transition:all 0.2s; flex-shrink:0; }
+    .step-pending { background:#f1f5f9; color:#94a3b8; border:2px solid #e2e8f0; }
+    .step-active { background:#C8102E; color:white; border:2px solid #C8102E; box-shadow:0 0 0 4px rgb(200 16 46 / 0.15); }
+    .step-done { background:#16a34a; color:white; border:2px solid #16a34a; }
+    .demo-spinner { border:3px solid #e2e8f0; border-top-color:#C8102E; border-radius:9999px; animation: spin 0.8s linear infinite; }
+    .toast { animation: slideUp 0.25s ease-out; }
+    .animate-fade-in { animation: fadeIn 0.2s ease-out; }
+    .animate-slide-up { animation: slideUp 0.25s ease-out; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes slideUp { from { transform: translateY(12px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900">
+  <div id="root">
+    <div class="min-h-screen flex items-center justify-center">
+      <div class="text-center">
+        <div class="demo-spinner w-12 h-12 mx-auto mb-4"></div>
+        <div class="text-slate-500 text-sm">Loading dispatcher demo…</div>
+        <div class="text-slate-400 text-xs mt-1">First load needs internet; offline-capable after that.</div>
+      </div>
+    </div>
+  </div>
+
+  <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.24.0/babel.min.js"></script>
+
+  <script type="text/babel" data-presets="react">
+const { useState, useEffect, useReducer, useContext, useRef, useMemo, useLayoutEffect, createContext, Fragment } = React;
+const cx = (...c) => c.filter(Boolean).join(' ');
+const fmt$ = (n) => '$' + (Number(n)||0).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+/* ─────────────────────────────────────── ICONS (inline SVG) */
+const sv = (paths, w='2') => (p) => React.createElement('svg', { viewBox:'0 0 24 24', fill:'none', stroke:'currentColor', strokeWidth:w, strokeLinecap:'round', strokeLinejoin:'round', ...p }, paths);
+const Icon = {
+  Search: sv(<g><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></g>),
+  Plus: sv(<path d="M5 12h14M12 5v14"/>),
+  Trash: sv(<g><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></g>),
+  Check: sv(<path d="M20 6 9 17l-5-5"/>, '2.5'),
+  AlertTriangle: sv(<g><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></g>),
+  ChevronRight: sv(<path d="m9 18 6-6-6-6"/>),
+  ChevronDown: sv(<path d="m6 9 6 6 6-6"/>),
+  ChevronLeft: sv(<path d="m15 18-6-6 6-6"/>),
+  X: sv(<path d="M18 6 6 18M6 6l12 12"/>),
+  Save: sv(<g><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></g>),
+  ArrowRight: sv(<path d="M5 12h14m-7-7 7 7-7 7"/>),
+  User: sv(<g><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></g>),
+  Store: sv(<g><path d="m2 7 4-4h12l4 4"/><path d="M4 7v13a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V7"/><path d="M9 21v-7h6v7"/></g>),
+  FileText: sv(<g><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/></g>),
+  Sparkles: sv(<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>),
+  Package: sv(<g><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96 12 12.01l8.73-5.05"/><path d="M12 22.08V12"/></g>),
+  Receipt: sv(<g><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8H8M16 12H8M13 16H8"/></g>),
+  Truck: sv(<g><path d="M5 18H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v11"/><path d="M14 9h4l4 4v4a1 1 0 0 1-1 1h-2"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></g>)
+};
+
+/* ─────────────────────────────────────── SEED DATA */
+
+const SEED_FORM_TYPES = [
+  { code:'NW', name:'National Account', desc:'Standard work order for national account customers. Most common.' },
+  { code:'GW', name:'Government', desc:'Government / DOT contract work. Tax-exempt by default.' },
+  { code:'TS', name:'Tire Service', desc:'Tire-only service. Mount, balance, repair, replace.' },
+  { code:'PM', name:'Preventive Maintenance', desc:'Scheduled inspection and PM checklist work.' },
+  { code:'EM', name:'Emergency Roadside', desc:'After-hours emergency dispatch. Premium rates apply.' }
+];
+
+const SEED_STORES = [
+  { id:'STORE-12-WB', label:'Store 12 — Wilkes-Barre PA', state:'PA', street:'100 Service Park Dr', city:'Wilkes-Barre', zip:'18702', cutoff_time:'18:00' },
+  { id:'STORE-04-AL', label:'Store 04 — Allentown PA',    state:'PA', street:'250 Logistics Blvd',  city:'Allentown',    zip:'18101', cutoff_time:'18:00' },
+  { id:'STORE-08-SC', label:'Store 08 — Scranton PA',     state:'PA', street:'330 Industrial Way',  city:'Scranton',     zip:'18503', cutoff_time:'17:30' },
+  { id:'STORE-15-HZ', label:'Store 15 — Hazleton PA',     state:'PA', street:'410 Service Rd',      city:'Hazleton',     zip:'18201', cutoff_time:'18:00' },
+  { id:'STORE-20-PR', label:'Store 20 — Princeton NJ',    state:'NJ', street:'520 Fleet Pkwy',      city:'Princeton',    zip:'08540', cutoff_time:'18:00' }
+];
+
+/* Simulated "current time" used for after-cutoff auto-default on Emergency Flag.
+   Set to 18:30 by default so any store with cutoff <= 18:00 triggers emergency. */
+const DEMO_CURRENT_TIME = '18:30';
+const isAfterCutoff = (cutoff) => {
+  if (!cutoff) return false;
+  const [ch, cm] = cutoff.split(':').map(Number);
+  const [nh, nm] = DEMO_CURRENT_TIME.split(':').map(Number);
+  return (nh * 60 + nm) > (ch * 60 + cm);
+};
+
+const SEED_SALES_REPS = [
+  { id:'REP-001', name:'Sarah Mitchell',   store:'STORE-12-WB' },
+  { id:'REP-002', name:'Mike Chen',        store:'STORE-12-WB' },
+  { id:'REP-003', name:'Jen Rivera',       store:'STORE-12-WB' },
+  { id:'REP-004', name:'David Park',       store:'STORE-04-AL' },
+  { id:'REP-005', name:'Amanda Foster',    store:'STORE-04-AL' },
+  { id:'REP-006', name:'Carlos Rodriguez', store:'STORE-08-SC' },
+  { id:'REP-007', name:'Lisa Wang',        store:'STORE-08-SC' },
+  { id:'REP-008', name:'Tom Murphy',       store:'STORE-15-HZ' },
+  { id:'REP-009', name:'Patricia Lee',     store:'STORE-15-HZ' },
+  { id:'REP-010', name:"Brian O'Connor",   store:'STORE-20-PR' },
+  { id:'REP-011', name:'Nicole Kim',       store:'STORE-20-PR' },
+  { id:'REP-012', name:'Marcus Johnson',   store:'STORE-20-PR' }
+];
+
+const SEED_WORKSTATIONS = [
+  { id:'WS-WB-A', label:'WS-WB-A (Front Counter)', store:'STORE-12-WB' },
+  { id:'WS-WB-B', label:'WS-WB-B (Service Bay)',   store:'STORE-12-WB' },
+  { id:'WS-AL-A', label:'WS-AL-A (Front Counter)', store:'STORE-04-AL' },
+  { id:'WS-AL-B', label:'WS-AL-B (Manager)',       store:'STORE-04-AL' },
+  { id:'WS-SC-A', label:'WS-SC-A (Front Counter)', store:'STORE-08-SC' },
+  { id:'WS-HZ-A', label:'WS-HZ-A (Front Counter)', store:'STORE-15-HZ' },
+  { id:'WS-PR-A', label:'WS-PR-A (Front Counter)', store:'STORE-20-PR' },
+  { id:'WS-PR-B', label:'WS-PR-B (Service Bay)',   store:'STORE-20-PR' },
+  { id:'WS-PR-C', label:'WS-PR-C (Manager)',       store:'STORE-20-PR' }
+];
+
+const SEED_CUSTOMERS = [
+  { num:'AMAZON-001', name:'Amazon Prime Delivery', loc:'Wilkes-Barre, PA · LOC-AMZN-WB', class_code:'National',
+    eligible:true, allowed:['NW','GW','TS','PM','EM'],
+    credit_used:42500, credit_limit:500000, payment:'NET 30', sla:'Premium · 8h response',
+    per_event_tire_cap:8,
+    email:'dispatch@amazon-logistics.com',
+    sla_notes:['8h response on all road calls (per contract addendum, 2024-Q3)','10-digit PO required for invoicing (regex: ^[0-9]{10}$)','Per-event tire cap: 8 units. Call dispatch for any WO above 8 tires.','UPS Zone 3 routing applies to all stores in service region.'],
+    required_fields:['VIN','Driver phone','Delivery receipt','Unit #'],
+    def:{ state:'PA', city:'Wilkes-Barre', zip:'18702', street:'1234 Industrial Park Dr', equipment_type:'tractor', make:'Freightliner', model:'Cascadia', year:'2022',
+          dot_numbers:['USDOT-2934017','','','','','','',''],
+          wheel:{ positions:['FL','FR'], tire_size:'11R22.5', wheel_needed:false, wheel_type:'', serial_numbers:['','','','','','','',''] } } },
+  { num:'BSTN-001', name:'Bridgestone Fleet Services', loc:'Allentown, PA · LOC-BSTN-AL', class_code:'Fleet',
+    eligible:true, allowed:['NW','TS','PM'],
+    credit_used:8200, credit_limit:250000, payment:'NET 45', sla:'Premium · 4h response',
+    per_event_tire_cap:12,
+    email:'fleetops@bridgestone-fleet.com', treadnet_enrolled:true, requires_dot_capture:true,
+    demo_note:'TreadNet enrolled — signed_by, driver_phone, delivery_receipt are suppressed on NW form.',
+    sla_notes:['4h Premium response — TreadNet enrolled.','DOT-on / DOT-off capture mandatory per fleet contract.','3% prompt-payment discount applies on NET 45 terms.'],
+    required_fields:['DOT On','DOT Off','Unit #','Tire size'],
+    def:{ state:'PA', city:'Allentown', zip:'18101', street:'500 Fleet Services Way', equipment_type:'tractor', make:'Kenworth', model:'T680', year:'2023',
+          dot_numbers:['USDOT-1118241','USDOT-1118242','','','','','',''],
+          wheel:{ positions:['FL','FR'], tire_size:'11R22.5', wheel_needed:false, wheel_type:'', serial_numbers:['','','','','','','',''] } } },
+  { num:'10003436', name:'Penske Truck Leasing', loc:'Scranton, PA · LOC-PNSK-SC', class_code:'National',
+    eligible:true, allowed:['NW','GW','TS','PM','EM'],
+    credit_used:18750, credit_limit:1000000, payment:'NET 30', sla:'Premium · 6h response',
+    per_event_tire_cap:16,
+    email:'dispatch@penske.com', is_hardcoded:true, requires_dot_capture:true,
+    hardcoded_overrides:{
+      unit_no:'Force-required by Penske contract (matrix #14)',
+      vin:'Force-required by Penske contract (matrix #14)',
+      signed_by:'Force-required by Penske contract (matrix #14)'
+    },
+    demo_note:'Hardcoded customer · VIN, signed_by, unit_no are contract-locked (force required).',
+    sla_notes:['VIN, signed_by, and unit_no are hardcoded as required — locked by contract.','6h Premium response across all service regions.','8-digit PO regex: ^[0-9]{8}$ (no alphanumeric).','Trailer hub reading capture required when equipment_type = Trailer.'],
+    required_fields:['VIN','Signed by','Unit #','Approver name','Trailer hub reading'],
+    def:{ state:'PA', city:'Scranton', zip:'18503', street:'88 Penske Plaza', equipment_type:'trailer', make:'Wabash', model:'Dry Van', year:'2021',
+          dot_numbers:['USDOT-110099','','','','','','',''],
+          wheel:{ positions:['DRA-O','DRA-I','DRB-O','DRB-I'], tire_size:'11R22.5', wheel_needed:true, wheel_type:'steel', serial_numbers:['','','','','','','',''] } } },
+  { num:'TMC-001', name:'TMC Transportation', loc:'Hazleton, PA · LOC-TMC-HZ', class_code:'National',
+    eligible:true, allowed:['NW','PM','TS'],
+    credit_used:5400, credit_limit:150000, payment:'NET 30', sla:'Standard · 12h response',
+    per_event_tire_cap:6,
+    email:'ops@tmc-trans.com', copayment:'X',
+    sla_notes:['Copayment flag = "X" — bill-to address locked to customer master.','Standard 12h response window.','Per-event cap: 6 tires.'],
+    required_fields:['Bill-to address (locked)','Unit #'],
+    def:{ state:'PA', city:'Hazleton', zip:'18201', street:'2100 Logistics Pkwy', equipment_type:'tractor', make:'Peterbilt', model:'579', year:'2020',
+          dot_numbers:['USDOT-557210','','','','','','',''],
+          wheel:{ positions:['FL','FR'], tire_size:'295/75R22.5', wheel_needed:false, wheel_type:'', serial_numbers:['','','','','','','',''] } } },
+  { num:'SCHN-001', name:'Schneider National', loc:'Wilkes-Barre, PA · LOC-SCHN-WB', class_code:'National',
+    eligible:true, allowed:['NW','TS','PM'],
+    credit_used:31200, credit_limit:400000, payment:'NET 30', sla:'Standard · 10h response',
+    per_event_tire_cap:10,
+    email:'fleet@schneider.com',
+    sla_notes:['10h Standard response.','Master agreement #SCH-2024-NA001 — reference on all POs.'],
+    required_fields:['Unit #','VIN','Tire size'],
+    def:{ state:'PA', city:'Wilkes-Barre', zip:'18702', street:'4400 Highway 309', equipment_type:'tractor', make:'Volvo', model:'VNL 760', year:'2022',
+          dot_numbers:['USDOT-264184','','','','','','',''],
+          wheel:{ positions:['FL','FR'], tire_size:'11R22.5', wheel_needed:false, wheel_type:'', serial_numbers:['','','','','','','',''] } } },
+  { num:'ACME-001', name:'Acme National Carriers', loc:'Princeton, NJ · LOC-ACME-PR', class_code:'National',
+    eligible:true, allowed:[],
+    credit_used:2100, credit_limit:80000, payment:'NET 30', sla:'Standard · 12h response',
+    email:'dispatch@acme-carriers.com',
+    demo_note:'No form types assigned — AR has not configured allowed form types for this account.',
+    sla_notes:['Eligible by credit check.','No allowed form types — work order creation will hard-block.','Contact AR to add allowed form types.'],
+    required_fields:['Unit #','VIN'],
+    def:{ state:'NJ', city:'Princeton', zip:'08540', street:'12 Carter Rd', equipment_type:'tractor', make:'Mack', model:'Anthem', year:'2021',
+          dot_numbers:['USDOT-1810044','','','','','','',''],
+          wheel:{ positions:['FL','FR'], tire_size:'11R22.5', wheel_needed:false, wheel_type:'', serial_numbers:['','','','','','','',''] } } },
+  { num:'SUN-001', name:'Sunrise Express Freight', loc:'Allentown, PA · LOC-SUN-AL', class_code:'National',
+    eligible:true, allowed:['NW','TS','PM'],
+    credit_used:64000, credit_limit:75000, payment:'NET 30', sla:'Standard · 12h response',
+    per_event_tire_cap:6,
+    email:'ops@sunrise-express.com',
+    demo_note:'Race-condition demo — eligible at search but credit re-check fails on Generate.',
+    sla_notes:['12h Standard response.','Credit utilization currently 85% — watch for mid-session hardblocks.','Branch finance review required for invoices over $5,000.'],
+    required_fields:['Unit #','Driver phone'],
+    hardblock_on_generate:'Credit verification failed mid-session — recent invoice posted brings utilization to 95%. Branch finance review required.',
+    def:{ state:'PA', city:'Allentown', zip:'18102', street:'750 Sunrise Industrial Blvd', equipment_type:'tractor', make:'International', model:'LT', year:'2019',
+          dot_numbers:['USDOT-892447','','','','','','',''],
+          wheel:{ positions:['FL','FR'], tire_size:'11R22.5', wheel_needed:false, wheel_type:'', serial_numbers:['','','','','','','',''] } } },
+  { num:'CCS-001', name:'Continental Cold Storage', loc:'Princeton, NJ · LOC-CCS-PR', class_code:'Regional',
+    eligible:false, failed_checks:['Credit hold ($187,452 of $120,000 limit)'],
+    allowed:['NW','TS'], credit_used:187452, credit_limit:120000, payment:'NET 30' },
+  { num:'PRM-001', name:'Premier Logistics Group', loc:'Hazleton, PA · LOC-PRM-HZ', class_code:'Regional',
+    eligible:false, failed_checks:['Past due (2 invoices > 60 days)','Account on hold'],
+    allowed:['NW','TS','PM'], credit_used:42000, credit_limit:200000, payment:'NET 30' },
+  { num:'USXP-001', name:'US Xpress Logistics', loc:'Scranton, PA · LOC-USXP-SC', class_code:'National',
+    eligible:false, failed_checks:['Account inactive (closed by AR · 2024-Q4 inactivity)'],
+    allowed:['NW','TS','PM'], credit_used:0, credit_limit:0, payment:'NET 30' }
+];
+
+const SEED_CATALOG = [
+  { no:'TR-MICH-XDA-11R225',    label:'Michelin XDA 11R22.5 Drive Tire',         cat:'Tire',    cat_group:'Tire', cat_sub:'Drive',     cls:'Commercial', brand:'Michelin',    size:'11R22.5',    vendor:'Michelin Direct',     list:425.00, stock:12, taxable:true,  tire:true  },
+  { no:'TR-MICH-XZA-11R225',    label:'Michelin XZA 11R22.5 Steer Tire',         cat:'Tire',    cat_group:'Tire', cat_sub:'Steer',     cls:'Commercial', brand:'Michelin',    size:'11R22.5',    vendor:'Michelin Direct',     list:445.00, stock: 8, taxable:true,  tire:true  },
+  { no:'TR-BRDG-R268-11R225',   label:'Bridgestone R268 11R22.5 Drive',          cat:'Tire',    cat_group:'Tire', cat_sub:'Drive',     cls:'Commercial', brand:'Bridgestone', size:'11R22.5',    vendor:'BSTN Wholesale',      list:389.00, stock: 4, taxable:true,  tire:true  },
+  { no:'TR-BRDG-M860-11R225',   label:'Bridgestone M860 11R22.5 All-Position',   cat:'Tire',    cat_group:'Tire', cat_sub:'All-Pos',   cls:'Commercial', brand:'Bridgestone', size:'11R22.5',    vendor:'BSTN Wholesale',      list:412.00, stock:15, taxable:true,  tire:true  },
+  { no:'TR-GDYR-G314-11R225',   label:'Goodyear G314 11R22.5 Drive',             cat:'Tire',    cat_group:'Tire', cat_sub:'Drive',     cls:'Commercial', brand:'Goodyear',    size:'11R22.5',    vendor:'Goodyear Fleet',      list:398.00, stock: 6, taxable:true,  tire:true  },
+  { no:'TR-GDYR-G182-29575R225',label:'Goodyear G182 295/75R22.5',               cat:'Tire',    cat_group:'Tire', cat_sub:'Trailer',   cls:'Commercial', brand:'Goodyear',    size:'295/75R22.5',vendor:'Goodyear Fleet',      list:451.00, stock: 3, taxable:true,  tire:true  },
+  { no:'TR-MICH-LTX-26570R17',  label:'Michelin LTX LT265/70R17 Light Truck',    cat:'Tire',    cat_group:'Tire', cat_sub:'LT',        cls:'Light Truck',brand:'Michelin',    size:'LT265/70R17',vendor:'Michelin Direct',     list:289.00, stock:20, taxable:true,  tire:true  },
+  { no:'TR-CONT-HCT2-11R225',   label:'Continental HCT2 11R22.5 All-Position',   cat:'Tire',    cat_group:'Tire', cat_sub:'All-Pos',   cls:'Commercial', brand:'Continental', size:'11R22.5',    vendor:'Continental WS',      list:375.00, stock: 9, taxable:true,  tire:true  },
+  { no:'TUBE-100-225',          label:'Heavy-Duty Tube 22.5"',                   cat:'Tube',    cat_group:'Tube', cat_sub:'Inner',     cls:'Standard',   brand:'Generic',     size:'22.5"',      vendor:'BSTN Wholesale',      list: 42.00, stock:25, taxable:true,  tire:false },
+  { no:'WHL-STEEL-225',         label:'Steel Wheel 22.5"',                       cat:'Wheel',   cat_group:'Wheel',cat_sub:'Steel',     cls:'Standard',   brand:'Accuride',    size:'22.5"',      vendor:'Accuride Direct',     list:185.00, stock:14, taxable:true,  tire:false },
+  { no:'WHL-ALUM-225',          label:'Aluminum Wheel 22.5"',                    cat:'Wheel',   cat_group:'Wheel',cat_sub:'Aluminum',  cls:'Premium',    brand:'Alcoa',       size:'22.5"',      vendor:'Alcoa Direct',        list:325.00, stock: 7, taxable:true,  tire:false },
+  { no:'BAT-AGM-1000',          label:'AGM Heavy-Duty Battery 1000 CCA',         cat:'Battery', cat_group:'Battery',cat_sub:'AGM',     cls:'Standard',   brand:'Interstate',  size:'1000 CCA',   vendor:'Interstate Direct',   list:245.00, stock:11, taxable:true,  tire:false },
+  { no:'BAT-AGM-1200',          label:'AGM Heavy-Duty Battery 1200 CCA',         cat:'Battery', cat_group:'Battery',cat_sub:'AGM',     cls:'Premium',    brand:'Interstate',  size:'1200 CCA',   vendor:'Interstate Direct',   list:295.00, stock: 5, taxable:true,  tire:false },
+  { no:'LAB-MOUNT',             label:'Tire Mount & Balance (per tire)',         cat:'Labor',   cat_group:'Service',cat_sub:'Tire',    cls:'Field',      brand:'In-house',    size:'—',          vendor:'McCarthy Tire',       list: 32.00, stock:999,taxable:false, tire:false },
+  { no:'LAB-OIL',               label:'Oil & Filter Service',                    cat:'Labor',   cat_group:'Service',cat_sub:'PM',      cls:'Field',      brand:'In-house',    size:'—',          vendor:'McCarthy Tire',       list: 89.00, stock:999,taxable:false, tire:false },
+  { no:'LAB-ROAD',              label:'Road Service Call-out (per hour)',        cat:'Labor',   cat_group:'Service',cat_sub:'Roadside',cls:'Field',      brand:'In-house',    size:'—',          vendor:'McCarthy Tire',       list:125.00, stock:999,taxable:false, tire:false },
+  { no:'FEE-DISP',              label:'Tire Disposal Fee (per tire)',            cat:'Fee',     cat_group:'Fee',  cat_sub:'Disposal',  cls:'Ancillary',  brand:'—',           size:'—',          vendor:'McCarthy Tire',       list:  8.50, stock:999,taxable:false, tire:false },
+  { no:'FEE-EMSV',              label:'Emergency Service Fee',                   cat:'Fee',     cat_group:'Fee',  cat_sub:'Emergency', cls:'Ancillary',  brand:'—',           size:'—',          vendor:'McCarthy Tire',       list: 75.00, stock:999,taxable:false, tire:false }
+];
+
+function catalogUnique(field, filter) {
+  const out = new Set();
+  for (const it of SEED_CATALOG) {
+    let ok = true;
+    for (const k in filter) { if (filter[k] && it[k] !== filter[k]) { ok = false; break; } }
+    if (ok) out.add(it[field]);
+  }
+  return Array.from(out).sort();
+}
+
+const DUP_WO_SEEDS = [
+  { customer_num:'AMAZON-001', unit_no:'T-4789', wo_number:'WO-298401', status:'Upcoming', hours_ago:4 }
+];
+
+const STATE_TAX = { PA: 6.0, NJ: 6.63, DE: 0, NY: 4.0, OH: 5.75 };
+const STATE_TIRE_FEE = { NJ: 5.00, DE: 4.00 };
+const DEFAULT_TAX = 6.0;
+const DEFAULT_TIRE_FEE = 2.50;
+
+const SEED_DRAFTS = [
+  { id:'DRF-0042', customer_num:'AMAZON-001', customer_name:'Amazon Prime Delivery', form_type:'NW', step:'header-detail', updated_at:'2 hours ago', note:'Awaiting VIN from driver',          store_id:'STORE-12-WB', sales_rep_id:'REP-001', workstation_id:'WS-WB-A', vehicle_status:'in_shop', payment_mode:'NET 30' },
+  { id:'DRF-0041', customer_num:'TMC-001',    customer_name:'TMC Transportation',    form_type:'PM', step:'line-items',    updated_at:'4 hours ago', note:'1 line entered, awaiting price check', store_id:'STORE-15-HZ', sales_rep_id:'REP-008', workstation_id:'WS-HZ-A', vehicle_status:'on_site', payment_mode:'NET 30' }
+];
+
+const DISPATCHER = { name:'Sarah Mitchell', role:'Dispatcher', store:'Store 12 — Wilkes-Barre PA', initials:'SM' };
+
+const SEED_RECENT_WOS = [
+  { wo_number:'WO-298401', customer:'Amazon Prime Delivery',     form:'NW', unit:'T-4789',  tech:'Marcus Johnson',  status:'Upcoming',            created:'2h ago' },
+  { wo_number:'WO-298398', customer:'Bridgestone Fleet Services', form:'TS', unit:'BS-2241', tech:'Tony Castellano', status:'Accepted',            created:'3h ago' },
+  { wo_number:'WO-298392', customer:'Penske Truck Leasing',       form:'EM', unit:'P-8814',  tech:'Dawn Reilly',     status:'En Route',            created:'4h ago' },
+  { wo_number:'WO-298381', customer:'TMC Transportation',         form:'PM', unit:'TMC-507', tech:'Andre Williams',  status:'Service Started',     created:'5h ago' },
+  { wo_number:'WO-298375', customer:'Amazon Prime Delivery',      form:'TS', unit:'T-2103',  tech:'Marcus Johnson',  status:'Service Completed',   created:'7h ago' },
+  { wo_number:'WO-298372', customer:'Bridgestone Fleet Services', form:'NW', unit:'BS-1188', tech:'—',               status:'Upcoming',            created:'8h ago' }
+];
+
+const SEED_TECHS = [
+  { id:'TECH-001', name:'Marcus Johnson',  active_wo_count:1, last_gps_minutes_ago:6,  phone:'570-555-0142', store:'STORE-12-WB' },
+  { id:'TECH-002', name:'Andre Williams',  active_wo_count:0, last_gps_minutes_ago:14, phone:'570-555-0188', store:'STORE-12-WB' },
+  { id:'TECH-003', name:'Tony Castellano', active_wo_count:2, last_gps_minutes_ago:23, phone:'570-555-0156', store:'STORE-12-WB' },
+  { id:'TECH-004', name:'Dawn Reilly',     active_wo_count:3, last_gps_minutes_ago:42, phone:'570-555-0177', store:'STORE-12-WB' },
+  { id:'TECH-005', name:'Rob Petrowski',   active_wo_count:4, last_gps_minutes_ago:71, phone:'570-555-0163', store:'STORE-12-WB' }
+];
+
+const GS_PROGRAM_CODES = [
+  { value:'GS-07F-1234', label:'GS-07F-1234 (GSA Schedule 75)' },
+  { value:'GS-07F-2210', label:'GS-07F-2210 (DoD Logistics)' },
+  { value:'GS-07F-3318', label:'GS-07F-3318 (Federal Fleet)' },
+  { value:'GS-07F-9087', label:'GS-07F-9087 (USPS Vehicles)' }
+];
+const ADRS_DR_TYPE = [
+  { value:'RG', label:'RG — Regular' },
+  { value:'ES', label:'ES — Emergency Service' },
+  { value:'FS', label:'FS — Fleet Sale' },
+  { value:'BS', label:'BS — Bulk Service' },
+  { value:'XF', label:'XF — Cross-Fleet' }
+];
+const ADRS_DR_CLASS = [
+  { value:'R', label:'R — Retail' },
+  { value:'W', label:'W — Wholesale' },
+  { value:'C', label:'C — Commercial' },
+  { value:'P', label:'P — Premium' }
+];
+
+const EQUIPMENT_TYPES = [
+  { value:'tractor',     label:'Tractor' },
+  { value:'trailer',     label:'Trailer' },
+  { value:'container',   label:'Container' },
+  { value:'chassis',     label:'Chassis' },
+  { value:'box_truck',   label:'Box Truck' },
+  { value:'van',         label:'Van' },
+  { value:'light_truck', label:'Light Truck' },
+  { value:'machine',     label:'Machine' }
+];
+
+/* ─────────────────────────────────────── MOCK APIS */
+
+async function mockSearchCustomers(q) {
+  await sleep(150);
+  const s = (q || '').trim().toLowerCase();
+  if (!s) return SEED_CUSTOMERS.slice(0, 10);
+  return SEED_CUSTOMERS.filter(c =>
+    c.name.toLowerCase().includes(s) ||
+    c.num.toLowerCase().includes(s) ||
+    c.loc.toLowerCase().includes(s)
+  ).slice(0, 10);
+}
+
+async function mockGenerateWO(payload) {
+  await sleep(2100 + (Math.random()*900 - 450));
+  if (payload && payload.forceOutcome === 'timeout')   return { status:'timeout',   reason:'IBM i unreachable — handshake timed out after 3.0s. The network or PGMWOA may be unavailable.' };
+  if (payload && payload.forceOutcome === 'exception') return { status:'exception', reason:'PGMWOA reported an exception during eligibility re-validation.', rule_codes:['FSE_CHK04_DATA','FSE_CHK11_PARSE'], hint:'Re-fire the handshake. If the exception persists, the customer master mirror may be stale.' };
+  if (payload && payload.customer && payload.customer.hardblock_on_generate) {
+    return { status:'hardblock', reason: payload.customer.hardblock_on_generate, rule_codes:['FSE_CHK07_CREDIT_RACE'] };
+  }
+  const seq = 100000 + Math.floor(Math.random() * 900000);
+  return { status:'allocated', wo_number: 'W0' + seq };
+}
+
+async function mockCheckPriceAll(lineItems, customer, state) {
+  await sleep(1500 + (Math.random()*700 - 350));
+  const tireTotal = lineItems.reduce((s, l) => s + (l.item.tire ? l.qty : 0), 0);
+  const results = [];
+  let allPass = true;
+  for (const l of lineItems) {
+    const r = mockPriceCheckSync(l.item, l.qty, customer, state, tireTotal);
+    if (!r.valid) allPass = false;
+    results.push({ uid: l.uid, ...r });
+  }
+  return { results, all_pass: allPass };
+}
+
+const PER_LINE_QTY_CAP = 5;
+
+function mockPriceCheckSync(item, qty, customer, state, eventTireTotal) {
+  if (qty > PER_LINE_QTY_CAP) return { valid:false, reason: 'Per-line qty cap exceeded (max ' + PER_LINE_QTY_CAP + ')' };
+  if (item.tire && customer && customer.per_event_tire_cap && eventTireTotal > customer.per_event_tire_cap) {
+    return { valid:false, reason: 'Per-event tire cap exceeded (' + eventTireTotal + '/' + customer.per_event_tire_cap + ')' };
+  }
+  if (qty > item.stock) return { valid:false, reason: 'Out of stock (only ' + item.stock + ' on hand)' };
+  const tax_pct = item.taxable ? (STATE_TAX[state] !== undefined ? STATE_TAX[state] : DEFAULT_TAX) : 0;
+  const tire_fee_unit = item.tire ? (STATE_TIRE_FEE[state] !== undefined ? STATE_TIRE_FEE[state] : DEFAULT_TIRE_FEE) : 0;
+  const discount = customer && customer.payment === 'NET 45' ? 0.97 : 1;
+  const unit_price = item.list * discount;
+  const ext_price = unit_price * qty;
+  const tax_amt = ext_price * (tax_pct / 100);
+  const tire_fee_amt = tire_fee_unit * qty;
+  const gp_pct = 32 + Math.floor(Math.random() * 8);
+  return { valid:true, unit_price, ext_price, tax_pct, tax_amt, tire_fee_unit, tire_fee_amt, gp_pct };
+}
+
+function mockFindDuplicateWO(customer_num, unit_no) {
+  if (!customer_num || !unit_no) return null;
+  return DUP_WO_SEEDS.find(d => d.customer_num === customer_num && d.unit_no.toLowerCase() === unit_no.toLowerCase()) || null;
+}
+
+async function mockPriceCheck({ item, qty, customer, state }) {
+  await sleep(300);
+  if (qty > item.stock) {
+    return { valid:false, reason: 'Out of stock (only ' + item.stock + ' on hand)' };
+  }
+  const tax_pct = item.taxable ? (STATE_TAX[state] !== undefined ? STATE_TAX[state] : DEFAULT_TAX) : 0;
+  const tire_fee_unit = item.tire ? (STATE_TIRE_FEE[state] !== undefined ? STATE_TIRE_FEE[state] : DEFAULT_TIRE_FEE) : 0;
+  const discount = customer && customer.payment === 'NET 45' ? 0.97 : 1;
+  const unit_price = item.list * discount;
+  const ext_price = unit_price * qty;
+  const tax_amt = ext_price * (tax_pct / 100);
+  const tire_fee_amt = tire_fee_unit * qty;
+  const gp_pct = 32 + Math.floor(Math.random() * 8);
+  return { valid:true, unit_price, ext_price, tax_pct, tax_amt, tire_fee_unit, tire_fee_amt, gp_pct };
+}
+
+async function mockSubmit(wo) {
+  await sleep(1800 + (Math.random()*700 - 350));
+  if (wo && wo.forceOutcome === 'period_closed') {
+    return { status:'period_closed', message:'Period 2025-11 closed on 2025-12-01 for AR cutoff. Manager override required.' };
+  }
+  if (wo && wo.forceOutcome === 'error') {
+    return { status:'error', message:'Inventory lock denied — concurrent commit on adjacent WO. Retry in ~30s.' };
+  }
+  return { status:'submitted', wo_number: wo.wo_number, committed_at: new Date().toISOString() };
+}
+
+/* ─────────────────────────────────────── STATE */
+
+const blankForm = () => ({
+  formType: null, customer: null,
+  storeId: null, salesRepId: null, workstationId: null, vehicleStatus: null, paymentMode: null,
+  govProgramCode: null, adrsDrType: null, adrsDrClass: null, emergencyFlag: false,
+  woNumber: null,
+  location: { reported_location:'', street:'', city:'', state:'', zip:'', location_type:'', breakdown_notes:'', gate_code:'' },
+  caller: { first_name:'', last_name:'', phone_cc:'+1', phone_main:'', phone_ext:'' },
+  callerIsDriver: false,
+  driver: { driver_present:true, first_name:'', last_name:'', phone:'', signed_by:'', approver_name:'', branch_division:'', company_id:'', trailer_hub_reading:'' },
+  vehicle: {
+    equipment_type:'', unit_no:'', vin:'', plate:'',
+    year:'', make:'', model:'', color:'',
+    odometer:'', hour_meter:'', has_cargo:false, service_date:'', chassis_number:'', service_notes:'',
+    associated_trailer_no:'', associated_chassis_no:'', associated_container_no:'',
+    dot_numbers:['','','','','','','','']
+  },
+  wheel: { positions:[], tire_size:'', wheel_needed:false, wheel_type:'', serial_numbers:['','','','','','','',''] },
+  additional: { po_number_1:'', po_number_2:'', program_code:'' },
+  billTo: { name:'', address:'', city:'', state:'', zip:'' },
+  shipTo: { name:'', address:'', city:'', state:'', zip:'' },
+  lineItems: [],
+  priceCheckEverRan: false,
+  duplicateModal: null,
+  assignedTech: null
+});
+
+const initialState = {
+  form: blankForm(),
+  drafts: SEED_DRAFTS.map(d => ({ ...d })),
+  tour: { active:false, step:0, dismissed:false },
+  toast: null,
+  submitting: false,
+  submitError: null,
+  generatingWO: false,
+  generateError: null,
+  missingModal: null
+};
+
+function maybeAutofillLocation(form) {
+  /* When vehicleStatus = in_shop AND a store is picked, auto-fill location from the store's address. */
+  if (form.vehicleStatus === 'in_shop' && form.storeId) {
+    const st = SEED_STORES.find(s => s.id === form.storeId);
+    if (st) {
+      return { ...form, location: { ...form.location, street: st.street, city: st.city, state: st.state, zip: st.zip, location_type: 'in_bay' } };
+    }
+  }
+  return form;
+}
+
+function reducer(state, a) {
+  switch (a.type) {
+    case 'SET_FORM_TYPE': {
+      const code = a.code;
+      const next = { ...state.form, formType: code };
+      if (code !== 'GW') next.govProgramCode = null;
+      if (code !== 'NW') { next.adrsDrType = null; next.adrsDrClass = null; }
+      return { ...state, form: next };
+    }
+    case 'SET_CUSTOMER': {
+      const c = a.customer;
+      const allowed = c ? c.allowed : [];
+      const ft = state.form.formType && allowed.indexOf(state.form.formType) >= 0 ? state.form.formType : null;
+      const def = c && c.def;
+      const loc = def ? { ...state.form.location, state: def.state, city: def.city, zip: def.zip, street: def.street } : state.form.location;
+      const dotDefaults = def && def.dot_numbers ? [...def.dot_numbers] : ['','','','','','','',''];
+      const veh = def ? { ...state.form.vehicle, equipment_type: def.equipment_type, year: def.year, make: def.make, model: def.model, dot_numbers: dotDefaults } : state.form.vehicle;
+      const whl = def && def.wheel
+        ? { positions: [...def.wheel.positions], tire_size: def.wheel.tire_size, wheel_needed: def.wheel.wheel_needed, wheel_type: def.wheel.wheel_type, serial_numbers: [...def.wheel.serial_numbers] }
+        : state.form.wheel;
+      const bill = c && def ? { name: c.name, address: def.street, city: def.city, state: def.state, zip: def.zip } : state.form.billTo;
+      return { ...state, form: { ...state.form, customer: c, formType: ft, location: loc, vehicle: veh, wheel: whl, billTo: bill, shipTo: bill, paymentMode: c ? c.payment : null, govProgramCode: null, adrsDrType: null, adrsDrClass: null } };
+    }
+    case 'SET_STORE': {
+      const newSt = a.id;
+      const repOk = state.form.salesRepId && SEED_SALES_REPS.find(r => r.id === state.form.salesRepId && r.store === newSt);
+      const wsOk  = state.form.workstationId && SEED_WORKSTATIONS.find(w => w.id === state.form.workstationId && w.store === newSt);
+      const firstWs = SEED_WORKSTATIONS.find(w => w.store === newSt);
+      const st = SEED_STORES.find(s => s.id === newSt);
+      const emergency = state.form.emergencyFlag || (st && isAfterCutoff(st.cutoff_time));
+      let nextForm = { ...state.form, storeId: newSt, salesRepId: repOk ? state.form.salesRepId : null, workstationId: wsOk ? state.form.workstationId : (firstWs ? firstWs.id : null), emergencyFlag: emergency };
+      nextForm = maybeAutofillLocation(nextForm);
+      return { ...state, form: nextForm };
+    }
+    case 'SET_FIELD': {
+      let nextForm = { ...state.form, [a.key]: a.value };
+      if (a.key === 'vehicleStatus') nextForm = maybeAutofillLocation(nextForm);
+      return { ...state, form: nextForm };
+    }
+    case 'SET_NESTED': {
+      const next = { ...state.form, [a.parent]: { ...state.form[a.parent], [a.key]: a.value } };
+      // Caller-is-driver mirror: when active, caller→driver fields auto-copy
+      if (a.parent === 'caller' && state.form.callerIsDriver) {
+        const map = { first_name:'first_name', last_name:'last_name', phone_main:'phone' };
+        if (map[a.key]) next.driver = { ...next.driver, [map[a.key]]: a.value };
+      }
+      return { ...state, form: next };
+    }
+    case 'SET_CALLER_IS_DRIVER': {
+      const on = !!a.value;
+      const next = { ...state.form, callerIsDriver: on };
+      if (on) next.driver = { ...next.driver, first_name: state.form.caller.first_name, last_name: state.form.caller.last_name, phone: state.form.caller.phone_main };
+      return { ...state, form: next };
+    }
+    case 'SET_DRIVER_PRESENT': {
+      const present = !!a.value;
+      const d = { ...state.form.driver, driver_present: present };
+      if (!present) { d.first_name = ''; d.last_name = ''; d.phone = ''; d.signed_by = 'DROPPED'; }
+      else if (d.signed_by === 'DROPPED') d.signed_by = '';
+      return { ...state, form: { ...state.form, driver: d } };
+    }
+    case 'TOGGLE_WHEEL_POS': {
+      const cur = state.form.wheel.positions;
+      const next = cur.indexOf(a.pos) >= 0 ? cur.filter(p => p !== a.pos) : [...cur, a.pos];
+      return { ...state, form: { ...state.form, wheel: { ...state.form.wheel, positions: next } } };
+    }
+    case 'SET_WHEEL_SERIAL': {
+      const next = state.form.wheel.serial_numbers.map((s, i) => i === a.idx ? a.value : s);
+      return { ...state, form: { ...state.form, wheel: { ...state.form.wheel, serial_numbers: next } } };
+    }
+    case 'SET_DOT_NUMBER': {
+      const next = state.form.vehicle.dot_numbers.map((d, i) => i === a.idx ? a.value : d);
+      return { ...state, form: { ...state.form, vehicle: { ...state.form.vehicle, dot_numbers: next } } };
+    }
+    case 'SET_LINE_META': {
+      return { ...state, form: { ...state.form, lineItems: state.form.lineItems.map(l => l.uid === a.uid ? { ...l, [a.key]: a.value } : l) } };
+    }
+    case 'OPEN_DUP_MODAL':  return { ...state, form: { ...state.form, duplicateModal: a.modal } };
+    case 'CLOSE_DUP_MODAL': return { ...state, form: { ...state.form, duplicateModal: null } };
+    case 'OPEN_MISSING':    return { ...state, missingModal: { fields: a.fields, target: a.target } };
+    case 'CLOSE_MISSING':   return { ...state, missingModal: null };
+    case 'ASSIGN_TECH':     return { ...state, form: { ...state.form, assignedTech: a.tech } };
+    case 'GEN_WO_START': return { ...state, generatingWO: true, generateError: null };
+    case 'GEN_WO_OK':    return { ...state, generatingWO: false, form: { ...state.form, woNumber: a.wo } };
+    case 'GEN_WO_FAIL':  return { ...state, generatingWO: false, generateError: a.error };
+    case 'ADD_LINE': {
+      const li = { uid: a.uid, item: a.item, qty: a.qty || 1, priced:false, pricing:null, repricing:false };
+      return { ...state, form: { ...state.form, lineItems: [...state.form.lineItems, li] } };
+    }
+    case 'LINE_PRICING':    return { ...state, form: { ...state.form, lineItems: state.form.lineItems.map(l => l.uid === a.uid ? { ...l, repricing:true } : l) } };
+    case 'LINE_PRICED':     return { ...state, form: { ...state.form, lineItems: state.form.lineItems.map(l => l.uid === a.uid ? { ...l, priced:true, repricing:false, pricing: a.pricing } : l), priceCheckEverRan: true } };
+    case 'LINE_PRICE_FAIL': return { ...state, form: { ...state.form, lineItems: state.form.lineItems.map(l => l.uid === a.uid ? { ...l, priced:false, repricing:false, pricing:{ valid:false, reason: a.reason } } : l) } };
+    case 'LINE_QTY':        return { ...state, form: { ...state.form, lineItems: state.form.lineItems.map(l => l.uid === a.uid ? { ...l, qty: Math.max(1, a.qty), priced:false } : l) } };
+    case 'REMOVE_LINE':     return { ...state, form: { ...state.form, lineItems: state.form.lineItems.filter(l => l.uid !== a.uid) } };
+    case 'SUBMIT_START':    return { ...state, submitting: true, submitError: null };
+    case 'SUBMIT_OK':       return { ...state, submitting: false };
+    case 'SUBMIT_FAIL':     return { ...state, submitting: false, submitError: a.error };
+    case 'CLEAR_SUBMIT_ERR': return { ...state, submitError: null };
+    case 'SAVE_DRAFT': {
+      const d = {
+        id: 'DRF-' + String(50 + state.drafts.length).padStart(4,'0'),
+        wo_number: state.form.woNumber,
+        customer_num: state.form.customer && state.form.customer.num,
+        customer_name: state.form.customer && state.form.customer.name,
+        form_type: state.form.formType, step: a.step,
+        updated_at: 'just now', note: a.note || 'Saved by dispatcher',
+        store_id: state.form.storeId, sales_rep_id: state.form.salesRepId, workstation_id: state.form.workstationId,
+        vehicle_status: state.form.vehicleStatus, payment_mode: state.form.paymentMode,
+        snapshot: JSON.parse(JSON.stringify(state.form))
+      };
+      return { ...state, drafts: [d, ...state.drafts], toast: { kind:'ok', msg:'Saved as draft · ' + d.id } };
+    }
+    case 'LOAD_DRAFT': {
+      const d = a.draft;
+      if (d.snapshot) {
+        return { ...state, form: JSON.parse(JSON.stringify(d.snapshot)), toast: { kind:'ok', msg:'Loaded ' + d.id + ' · full snapshot restored' } };
+      }
+      const c = SEED_CUSTOMERS.find(x => x.num === d.customer_num);
+      const f = blankForm();
+      const def = c && c.def;
+      return { ...state, form: { ...f, customer: c, formType: d.form_type,
+        storeId: d.store_id, salesRepId: d.sales_rep_id, workstationId: d.workstation_id,
+        vehicleStatus: d.vehicle_status, paymentMode: d.payment_mode, woNumber: d.wo_number,
+        location: def ? { ...f.location, state:def.state, city:def.city, zip:def.zip, street:def.street } : f.location,
+        vehicle:  def ? { ...f.vehicle, equipment_type:def.equipment_type, year:def.year, make:def.make, model:def.model, dot_numbers: def.dot_numbers ? [...def.dot_numbers] : f.vehicle.dot_numbers } : f.vehicle,
+        wheel:    def && def.wheel ? { positions:[...def.wheel.positions], tire_size:def.wheel.tire_size, wheel_needed:def.wheel.wheel_needed, wheel_type:def.wheel.wheel_type, serial_numbers:[...def.wheel.serial_numbers] } : f.wheel,
+        billTo:   def ? { name:c.name, address:def.street, city:def.city, state:def.state, zip:def.zip } : f.billTo,
+        shipTo:   def ? { name:c.name, address:def.street, city:def.city, state:def.state, zip:def.zip } : f.shipTo
+      }, toast: { kind:'ok', msg:'Loaded ' + d.id } };
+    }
+    case 'TOUR_START':   return { ...state, tour: { active:true, step:0, dismissed:false } };
+    case 'TOUR_NEXT':    return { ...state, tour: { ...state.tour, step: state.tour.step + 1 } };
+    case 'TOUR_BACK':    return { ...state, tour: { ...state.tour, step: Math.max(0, state.tour.step - 1) } };
+    case 'TOUR_DISMISS': return { ...state, tour: { active:false, step:0, dismissed:true } };
+    case 'TOAST':        return { ...state, toast: a.toast };
+    case 'CLEAR_TOAST':  return { ...state, toast: null };
+    case 'RESET_FORM':   return { ...state, form: blankForm(), generatingWO:false, generateError:null };
+    default: return state;
+  }
+}
+
+const AppCtx = createContext(null);
+const useApp = () => useContext(AppCtx);
+
+/* ─────────────────────────────────────── HASH ROUTER */
+
+const ROUTES = {
+  LANDING:       '#/',
+  FORM_TYPE:     '#/create/form-type',
+  CUSTOMER:      '#/create/customer',
+  HEADER:        '#/create/header',
+  HEADER_DETAIL: '#/create/header-detail',
+  LINE_ITEMS:    '#/create/line-items',
+  SUBMIT:        '#/create/submit',
+  ASSIGN_TECH:   '#/create/assign-tech',
+  SUCCESS:       '#/create/success'
+};
+/* Step indicator: source has 5 nodes (Setup · Generate WO# · Details · Submit · Assign Tech).
+   Each step maps to one or more wizard routes; the indicator highlights based on which group the current route is in. */
+const STEP_NODES = [
+  { label:'Setup',         routes:[ROUTES.FORM_TYPE, ROUTES.CUSTOMER, ROUTES.HEADER], primary: ROUTES.FORM_TYPE },
+  { label:'Generate WO#',  routes:[], primary: ROUTES.HEADER },
+  { label:'Details',       routes:[ROUTES.HEADER_DETAIL, ROUTES.LINE_ITEMS], primary: ROUTES.HEADER_DETAIL },
+  { label:'Submit',        routes:[ROUTES.SUBMIT], primary: ROUTES.SUBMIT },
+  { label:'Assign Tech',   routes:[ROUTES.ASSIGN_TECH], primary: ROUTES.ASSIGN_TECH }
+];
+const STEP_INDICATOR_ROUTES = STEP_NODES.reduce((acc, n) => acc.concat(n.routes), []);
+
+function useHash() {
+  const [hash, setHash] = useState(window.location.hash || ROUTES.LANDING);
+  useEffect(() => {
+    if (!window.location.hash) window.location.hash = ROUTES.LANDING;
+    const h = () => setHash(window.location.hash || ROUTES.LANDING);
+    window.addEventListener('hashchange', h);
+    return () => window.removeEventListener('hashchange', h);
+  }, []);
+  return hash;
+}
+const go = (r) => { window.location.hash = r; };
+
+/* ─────────────────────────────────────── UI ATOMS */
+
+function Button({ kind='primary', size='md', children, className, ...rest }) {
+  const base = 'inline-flex items-center justify-center gap-2 font-medium rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
+  const sz = size === 'sm' ? 'px-3 py-1.5 text-xs' : size === 'lg' ? 'px-5 py-3 text-base' : 'px-4 py-2 text-sm';
+  const kinds = {
+    primary:   'bg-brand-600 hover:bg-brand-700 text-white shadow-sm',
+    secondary: 'bg-white hover:bg-slate-50 text-slate-900 border border-slate-300',
+    ghost:     'bg-transparent hover:bg-slate-100 text-slate-700',
+    draft:     'bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300'
+  };
+  return <button {...rest} className={cx(base, sz, kinds[kind], className)}>{children}</button>;
+}
+
+function Field({ label, error, required, children, hint }) {
+  return (
+    <div>
+      <label className="field-label">{label}{required && <span className="text-brand-600 ml-0.5">*</span>}</label>
+      {children}
+      {hint && !error && <div className="text-xs text-slate-500 mt-1">{hint}</div>}
+      {error && <div className="field-error">{error}</div>}
+    </div>
+  );
+}
+
+function Input({ value, onChange, placeholder, type='text', ...rest }) {
+  return <input type={type} value={value || ''} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="field-input" {...rest} />;
+}
+
+function Select({ value, onChange, options, placeholder='Select…', disabled }) {
+  return (
+    <select value={value || ''} onChange={(e) => onChange(e.target.value || null)} disabled={disabled} className="field-input">
+      <option value="">{placeholder}</option>
+      {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+    </select>
+  );
+}
+
+function Badge({ kind='slate', children, className }) {
+  const map = {
+    slate:'bg-slate-100 text-slate-700 border-slate-200',
+    green:'bg-emerald-50 text-emerald-700 border-emerald-200',
+    red:'bg-rose-50 text-rose-700 border-rose-200',
+    amber:'bg-amber-50 text-amber-700 border-amber-200',
+    blue:'bg-sky-50 text-sky-700 border-sky-200',
+    brand:'bg-brand-50 text-brand-700 border-brand-200'
+  };
+  return <span className={cx('inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border', map[kind], className)}>{children}</span>;
+}
+
+function Spinner({ size=20, className }) {
+  return <div className={cx('demo-spinner', className)} style={{ width:size, height:size }} />;
+}
+
+function Panel({ children, className }) { return <div className={cx('panel shadow-sm', className)}>{children}</div>; }
+
+function Section({ title, icon, defaultOpen=true, badge, children, dataTour }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="panel" data-tour={dataTour}>
+      <button onClick={() => setOpen(!open)} className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-slate-50 transition-colors">
+        <div className="flex items-center gap-3">
+          {icon && <div className="text-slate-500">{icon}</div>}
+          <div className="font-medium text-sm text-slate-900">{title}</div>
+          {badge}
+        </div>
+        <div className="text-slate-400">
+          {open ? <Icon.ChevronDown width="18" height="18"/> : <Icon.ChevronRight width="18" height="18"/>}
+        </div>
+      </button>
+      {open && <div className="px-5 pb-5 pt-1 border-t border-slate-100 animate-fade-in">{children}</div>}
+    </div>
+  );
+}
+
+function Meta({ label, value }) {
+  return (
+    <div>
+      <div className="text-xs uppercase tracking-wider text-slate-500 font-medium">{label}</div>
+      <div className="text-sm font-medium text-slate-900">{value || '—'}</div>
+    </div>
+  );
+}
+
+function HardcodedLabel({ base, customer, field }) {
+  const locked = customer && customer.is_hardcoded && customer.hardcoded_overrides && customer.hardcoded_overrides[field];
+  if (!locked) return base;
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span>{base}</span>
+      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono uppercase tracking-wider bg-cyan-50 text-cyan-700 border border-cyan-200">
+        hardcoded
+      </span>
+    </span>
+  );
+}
+
+function Row({ label, value, bold }) {
+  return (
+    <div className="flex items-center justify-between text-sm">
+      <span className={cx(bold ? 'font-semibold text-slate-900' : 'text-slate-600')}>{label}</span>
+      <span className={cx('tabular-nums', bold ? 'font-bold text-slate-900 text-base' : 'text-slate-900')}>{value}</span>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────── TOP BAR */
+
+function TopBar() {
+  return (
+    <header className="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between sticky top-0 z-30">
+      <div className="flex items-center gap-3">
+        <div className="w-9 h-9 rounded-md bg-brand-600 text-white flex items-center justify-center font-bold text-sm">MT</div>
+        <div>
+          <div className="font-semibold text-sm text-slate-900 leading-tight">McCarthy Tire</div>
+          <div className="text-xs text-slate-500 leading-tight">Field Service Hub · Dispatcher</div>
+        </div>
+      </div>
+      <div className="flex items-center gap-3">
+        <div className="text-right hidden sm:block">
+          <div className="text-sm font-medium text-slate-900 leading-tight">{DISPATCHER.name}</div>
+          <div className="text-xs text-slate-500 leading-tight">{DISPATCHER.role} · {DISPATCHER.store}</div>
+        </div>
+        <div className="w-9 h-9 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-medium text-sm">RF</div>
+      </div>
+    </header>
+  );
+}
+
+/* ─────────────────────────────────────── STEP INDICATOR */
+
+function StepIndicator({ hash, woAllocated }) {
+  if (STEP_INDICATOR_ROUTES.indexOf(hash) < 0 && hash !== ROUTES.HEADER) return null;
+  // Active group: which of the 5 nodes the current route falls in.
+  let activeIdx = STEP_NODES.findIndex(n => n.routes.indexOf(hash) >= 0);
+  if (hash === ROUTES.HEADER) activeIdx = woAllocated ? 1 : 0; // pre-allocation: still in Setup; mid-handshake/post: Generate WO#
+  return (
+    <div className="bg-white border-b border-slate-200 px-6 py-4">
+      <div className="max-w-5xl mx-auto flex items-center gap-2">
+        {STEP_NODES.map((node, i) => {
+          const stateK = i < activeIdx ? 'done' : i === activeIdx ? 'active' : 'pending';
+          const clickable = i < activeIdx && node.primary;
+          return (
+            <Fragment key={node.label}>
+              <button onClick={() => clickable && go(node.primary)} disabled={!clickable} className={cx('flex items-center gap-2', clickable && 'cursor-pointer')}>
+                <div className={cx('step-circle', stateK === 'done' && 'step-done', stateK === 'active' && 'step-active', stateK === 'pending' && 'step-pending')}>
+                  {stateK === 'done' ? <Icon.Check width="16" height="16"/> : i + 1}
+                </div>
+                <span className={cx('text-xs font-medium hidden md:inline', stateK === 'active' ? 'text-slate-900' : stateK === 'done' ? 'text-slate-700' : 'text-slate-400')}>{node.label}</span>
+              </button>
+              {i < STEP_NODES.length - 1 && <div className={cx('flex-1 h-px', i < activeIdx ? 'bg-emerald-300' : 'bg-slate-200')} />}
+            </Fragment>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────── INELIGIBILITY PANEL */
+
+function IneligibilityPanel({ customer, onBack }) {
+  const { dispatch } = useApp();
+  const [expanded, setExpanded] = useState(false);
+  const [logged, setLogged] = useState(false);
+  return (
+    <Panel className="mt-4 px-4 py-3 bg-rose-50 border-rose-200">
+      <div className="flex items-start gap-3">
+        <Icon.AlertTriangle width="20" height="20" className="text-rose-600 flex-shrink-0 mt-0.5"/>
+        <div className="flex-1">
+          <div className="font-semibold text-sm text-rose-900">Cannot create work order for {customer.name}</div>
+          {customer.failed_checks && customer.failed_checks.length > 0 && (
+            <ul className="text-sm text-rose-700 mt-1 space-y-0.5 list-disc list-inside">
+              {customer.failed_checks.map((f, i) => <li key={i}>{f}</li>)}
+            </ul>
+          )}
+          <button onClick={() => setExpanded(!expanded)} className="text-xs text-rose-700 underline mt-2 hover:text-rose-900">
+            {expanded ? 'Hide remediation' : 'Open ineligibility detail'}
+          </button>
+          {expanded && (
+            <div className="mt-3 pt-3 border-t border-rose-200 space-y-2 animate-fade-in">
+              <div className="text-xs font-semibold uppercase tracking-wider text-rose-800">What you should do</div>
+              <ol className="text-sm text-rose-900 space-y-1 list-decimal list-inside">
+                <li>Confirm the eligibility flag with the AR team.</li>
+                <li>If the customer disputes, log a call attempt with the reason captured.</li>
+                <li>Open the AR review queue to escalate or request a hold release.</li>
+                <li>If resolved within the session, re-search and reselect the customer.</li>
+              </ol>
+              <div className="flex items-center gap-2 mt-3">
+                <Button kind="secondary" size="sm" onClick={() => { setLogged(true); dispatch({ type:'TOAST', toast: { kind:'ok', msg:'Call attempt logged for ' + customer.num } }); }} disabled={logged}>
+                  {logged ? 'Call attempt logged' : 'Log Call Attempt'}
+                </Button>
+                <Button kind="ghost" size="sm" onClick={() => dispatch({ type:'TOAST', toast: { kind:'ok', msg:'AR review queue opened (demo)' } })}>
+                  Open AR review queue
+                </Button>
+                {onBack && <Button kind="ghost" size="sm" onClick={onBack}>Pick a different customer</Button>}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+/* ─────────────────────────────────────── SLA CARD */
+
+function SLACard({ customer, sticky }) {
+  const [showAll, setShowAll] = useState(false);
+  if (!customer) return null;
+  const notes = customer.sla_notes || [];
+  const required = customer.required_fields || [];
+  const showToggle = notes.length >= 3 || required.length >= 5;
+  const collapsed = showToggle && !showAll;
+
+  return (
+    <div className={cx('panel shadow-sm mb-4 bg-white', sticky && 'sticky top-16 z-20')}>
+      {/* Header */}
+      <div className="px-5 pt-4 pb-3 border-b border-slate-100 flex items-start justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-md bg-emerald-50 text-emerald-600 flex items-center justify-center flex-shrink-0">
+            <Icon.Check width="20" height="20"/>
+          </div>
+          <div className="min-w-0">
+            <div className="font-semibold text-sm text-slate-900 truncate">{customer.name}</div>
+            <div className="flex items-center gap-2 text-xs text-slate-500">
+              <span className="font-mono">{customer.num}</span>
+              <span>·</span>
+              <span>{customer.sla}</span>
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <Badge kind="green"><Icon.Check width="12" height="12"/> Eligible</Badge>
+          <Badge kind="slate">{customer.payment}</Badge>
+          <Badge kind="blue">{fmt$(customer.credit_used)} / {fmt$(customer.credit_limit)}</Badge>
+        </div>
+      </div>
+
+      {/* Contact + demo note */}
+      {(customer.email || customer.demo_note) && (
+        <div className="px-5 py-2 border-b border-slate-100 text-xs text-slate-600 space-y-0.5">
+          {customer.email && (
+            <div>Contact: <a href={'mailto:' + customer.email} className="text-brand-600 hover:underline">{customer.email}</a></div>
+          )}
+          {customer.demo_note && <div className="italic text-slate-500">{customer.demo_note}</div>}
+        </div>
+      )}
+
+      {/* Body: two columns */}
+      <div className="px-5 py-4 flex flex-col lg:flex-row gap-6">
+        <div className="flex-1 min-w-0">
+          <div className="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-2">SLA Notes</div>
+          {notes.length === 0 ? (
+            <div className="text-sm text-slate-400 italic">No SLA notes for this customer.</div>
+          ) : (
+            <div className={cx('space-y-1.5 relative', collapsed && 'max-h-24 overflow-hidden')}>
+              {notes.map((n, i) => (
+                <div key={i} className="text-sm text-slate-700 leading-relaxed">• {n}</div>
+              ))}
+              {collapsed && <div className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-white to-transparent pointer-events-none"/>}
+            </div>
+          )}
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-2">Required For This Customer</div>
+          {required.length === 0 ? (
+            <div className="text-sm text-slate-400 italic">No customer-specific required fields.</div>
+          ) : (
+            <div className={cx('space-y-1 relative', collapsed && 'max-h-24 overflow-hidden')}>
+              {required.map((r, i) => (
+                <div key={i} className="text-sm text-slate-700 leading-relaxed">
+                  <span className="text-brand-600 mr-1">*</span>{r} is required.
+                </div>
+              ))}
+              {collapsed && <div className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-white to-transparent pointer-events-none"/>}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Show More/Less toggle */}
+      {showToggle && (
+        <div className="px-5 pb-3 border-t border-slate-100 pt-2">
+          <button onClick={() => setShowAll(!showAll)} className="text-xs text-brand-600 hover:underline font-medium">
+            {showAll ? 'Show less' : 'Show more'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────── WIZARD LAYOUT + NAV */
+
+function WizardLayout({ title, subtitle, banner, children }) {
+  return (
+    <div className="max-w-5xl mx-auto px-6 py-6">
+      {banner}
+      <div className="mb-5">
+        <h1 className="text-xl font-bold text-slate-900">{title}</h1>
+        {subtitle && <div className="text-sm text-slate-600 mt-1">{subtitle}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function WoBanner({ woNumber, customer }) {
+  if (!woNumber) return null;
+  return (
+    <Panel className="px-5 py-3 mb-4 bg-emerald-50 border-emerald-200">
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <div className="flex items-center gap-3">
+          <Badge kind="green"><Icon.Check width="12" height="12"/> WO Allocated</Badge>
+          <span className="font-mono font-bold text-emerald-900">{woNumber}</span>
+          <span className="text-slate-600 text-sm">·</span>
+          <span className="text-sm text-slate-900">{customer && customer.name}</span>
+        </div>
+        <div className="text-xs text-slate-500">Reserved but not yet committed — Submit to finalize.</div>
+      </div>
+    </Panel>
+  );
+}
+
+function NavRow({ onBack, backLabel='Back', next, secondary }) {
+  return (
+    <div className="flex items-center justify-between mt-6 pt-5 border-t border-slate-200">
+      <Button kind="ghost" onClick={onBack}><Icon.ChevronLeft width="16" height="16"/> {backLabel}</Button>
+      <div className="flex items-center gap-3">
+        {secondary && <Button kind="draft" onClick={secondary.onClick}><Icon.Save width="14" height="14"/> {secondary.label}</Button>}
+        {next && (
+          <Button kind="primary" onClick={next.onClick} disabled={next.disabled} data-tour={next.dataTour}>
+            {next.label} {next.icon || <Icon.ArrowRight width="16" height="16"/>}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────── LANDING */
+
+function Landing() {
+  const { state, dispatch } = useApp();
+  return (
+    <div className="max-w-5xl mx-auto px-6 py-10">
+      <div className="mb-8">
+        <div className="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-1">Dashboard</div>
+        <h1 className="text-2xl font-bold text-slate-900">Good afternoon, {DISPATCHER.name.split(' ')[0]}.</h1>
+        <div className="text-sm text-slate-600 mt-1">Ready to create a new work order, or resume a draft below.</div>
+      </div>
+
+      <Panel className="mb-6 p-8 bg-gradient-to-br from-white to-slate-50">
+        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div className="w-14 h-14 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center">
+              <Icon.FileText width="28" height="28"/>
+            </div>
+            <div>
+              <div className="font-semibold text-slate-900">Create a new Work Order</div>
+              <div className="text-sm text-slate-600">6-step guided flow · ~90 seconds end-to-end</div>
+            </div>
+          </div>
+          <Button kind="primary" size="lg" onClick={() => { dispatch({ type:'RESET_FORM' }); go(ROUTES.FORM_TYPE); }} data-tour="create-wo">
+            Create Work Order <Icon.ArrowRight width="18" height="18"/>
+          </Button>
+        </div>
+      </Panel>
+
+      <Panel className="mb-6 px-4 py-3 bg-amber-50 border-amber-200">
+        <div className="flex items-center gap-3">
+          <Icon.AlertTriangle width="18" height="18" className="text-amber-600 flex-shrink-0"/>
+          <div className="text-sm text-amber-900">
+            <span className="font-semibold">2 work orders approaching 24-hour aging.</span> <span className="text-amber-700">Review in All Work Orders. (BR-WO-002)</span>
+          </div>
+        </div>
+      </Panel>
+
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 mb-8">
+        <KPITile label="Open WOs" value="28" sub="across all stores"/>
+        <KPITile label="Dispatched" value="16" sub="awaiting tech"/>
+        <KPITile label="En Route" value="5" sub="active service"/>
+        <KPITile label="Completed Today" value="22" sub="invoiced or pending"/>
+      </div>
+
+      <div className="flex items-center justify-between mb-3">
+        <h2 className="text-sm font-semibold text-slate-900 uppercase tracking-wider">Recent Work Orders</h2>
+        <div className="text-xs text-slate-500">{SEED_RECENT_WOS.length} recent</div>
+      </div>
+      <Panel className="mb-8 overflow-hidden">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
+            <tr>
+              <th className="text-left px-4 py-2 font-medium">WO #</th>
+              <th className="text-left px-4 py-2 font-medium">Customer</th>
+              <th className="text-left px-4 py-2 font-medium w-16">Form</th>
+              <th className="text-left px-4 py-2 font-medium w-24">Unit</th>
+              <th className="text-left px-4 py-2 font-medium">Tech</th>
+              <th className="text-left px-4 py-2 font-medium">Status</th>
+              <th className="text-right px-4 py-2 font-medium w-20">Created</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {SEED_RECENT_WOS.map(w => (
+              <tr key={w.wo_number} className="hover:bg-slate-50">
+                <td className="px-4 py-2 font-mono text-xs font-semibold text-slate-900">{w.wo_number}</td>
+                <td className="px-4 py-2 text-slate-900">{w.customer}</td>
+                <td className="px-4 py-2"><Badge kind="blue">{w.form}</Badge></td>
+                <td className="px-4 py-2 font-mono text-xs text-slate-700">{w.unit}</td>
+                <td className="px-4 py-2 text-slate-700">{w.tech}</td>
+                <td className="px-4 py-2"><WoStatusBadge status={w.status}/></td>
+                <td className="px-4 py-2 text-right text-xs text-slate-500">{w.created}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Panel>
+
+      <div className="flex items-center justify-between mb-3">
+        <h2 className="text-sm font-semibold text-slate-900 uppercase tracking-wider">My Drafts</h2>
+        <div className="text-xs text-slate-500">{state.drafts.length} saved</div>
+      </div>
+      <div className="space-y-3">
+        {state.drafts.map(d => (
+          <Panel key={d.id} className="px-5 py-4 hover:border-brand-300 hover:shadow-md transition-all">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex-1">
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="font-mono text-xs font-semibold text-slate-900">{d.id}</span>
+                  <Badge kind="amber">Draft</Badge>
+                  <Badge kind="blue">{d.form_type}</Badge>
+                  <span className="text-xs text-slate-500">· {d.updated_at}</span>
+                </div>
+                <div className="text-sm font-medium text-slate-900">{d.customer_name}</div>
+                <div className="text-xs text-slate-500 mt-0.5">{d.note}</div>
+              </div>
+              <Button kind="secondary" size="sm" onClick={() => { dispatch({ type:'LOAD_DRAFT', draft: d }); go(d.step === 'line-items' ? ROUTES.LINE_ITEMS : ROUTES.HEADER_DETAIL); }}>
+                Resume <Icon.ArrowRight width="14" height="14"/>
+              </Button>
+            </div>
+          </Panel>
+        ))}
+        {state.drafts.length === 0 && (
+          <Panel className="px-5 py-8 text-center text-sm text-slate-500">No drafts yet. Drafts you save mid-flow will appear here.</Panel>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function KPITile({ label, value, sub }) {
+  return (
+    <Panel className="px-4 py-3">
+      <div className="text-xs uppercase tracking-wider text-slate-500 font-medium">{label}</div>
+      <div className="text-2xl font-bold text-slate-900 mt-1">{value}</div>
+      <div className="text-xs text-slate-500">{sub}</div>
+    </Panel>
+  );
+}
+
+function WoStatusBadge({ status }) {
+  const map = {
+    'Upcoming':'blue', 'Accepted':'amber', 'En Route':'blue', 'Service Started':'amber', 'Service Completed':'green', 'Drafting':'slate'
+  };
+  return <Badge kind={map[status] || 'slate'}>{status}</Badge>;
+}
+
+const GEN_WO_STEPS = [
+  'Writing handshake payload to IBM i',
+  'Triggering PGMWOA (IBM i allocation program)',
+  'IBM i validating customer eligibility against Customer Eligible mirror',
+  'Allocating WO# from SERIES file (code 50)',
+  'Reading handshake response'
+];
+
+function GenerateWoOverlay() {
+  const [step, setStep] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setStep(s => Math.min(GEN_WO_STEPS.length - 1, s + 1)), 420);
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <div className="fixed inset-0 bg-slate-900/40 z-40 flex items-center justify-center animate-fade-in">
+      <Panel className="px-8 py-6 max-w-md w-full mx-4">
+        <div className="flex items-center gap-4 mb-4">
+          <Spinner size={28}/>
+          <div>
+            <div className="font-semibold text-slate-900">Validating with IBM i…</div>
+            <div className="text-xs text-slate-500">Reserving WO number — not charged yet. (~2–3s typical latency)</div>
+          </div>
+        </div>
+        <div className="space-y-1.5 text-xs text-slate-600">
+          {GEN_WO_STEPS.map((label, i) => (
+            <div key={i} className="flex items-center gap-2">
+              {i < step
+                ? <Icon.Check width="14" height="14" className="text-emerald-600"/>
+                : i === step
+                  ? <Spinner size={12}/>
+                  : <div className="w-3.5 h-3.5 rounded-full border border-slate-300"/>}
+              <span className={cx(i <= step ? 'text-slate-700' : 'text-slate-400')}>{label}</span>
+            </div>
+          ))}
+        </div>
+      </Panel>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────── SCREEN: FORM TYPE */
+
+function FormTypeScreen() {
+  const { state, dispatch } = useApp();
+  const customer = state.form.customer;
+  const allowedSet = customer ? new Set(customer.allowed) : null;
+  const selected = state.form.formType;
+  const noAllowedForms = customer && customer.allowed && customer.allowed.length === 0;
+
+  return (
+    <WizardLayout title="Choose a form type" subtitle="Select the work order template. Type determines required fields downstream.">
+      {noAllowedForms && (
+        <Panel className="mb-4 px-4 py-4 bg-rose-50 border-rose-200">
+          <div className="flex items-start gap-3">
+            <Icon.AlertTriangle width="20" height="20" className="text-rose-600 flex-shrink-0 mt-0.5"/>
+            <div>
+              <div className="font-semibold text-sm text-rose-900">No form types available for {customer.name}</div>
+              <div className="text-sm text-rose-700 mt-1">AR has not configured allowed form types for this account. Work order creation is hard-blocked.</div>
+              <div className="text-xs text-rose-600 mt-2">Contact AR to add allowed form types, then re-search the customer.</div>
+            </div>
+          </div>
+        </Panel>
+      )}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {SEED_FORM_TYPES.map(ft => {
+          const disabled = (allowedSet && !allowedSet.has(ft.code)) || noAllowedForms;
+          const isSelected = selected === ft.code;
+          return (
+            <button
+              key={ft.code}
+              disabled={disabled}
+              onClick={() => dispatch({ type:'SET_FORM_TYPE', code: ft.code })}
+              data-tour={ft.code === 'NW' ? 'form-nw' : undefined}
+              className={cx(
+                'text-left p-4 rounded-lg border-2 transition-all',
+                isSelected ? 'border-brand-600 bg-brand-50' : 'border-slate-200 bg-white hover:border-slate-300',
+                disabled && 'opacity-40 cursor-not-allowed'
+              )}
+            >
+              <div className="flex items-start justify-between mb-2">
+                <div className="flex items-center gap-2">
+                  <div className={cx('w-10 h-10 rounded-md flex items-center justify-center font-bold text-sm', isSelected ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-700')}>
+                    {ft.code}
+                  </div>
+                  <div className="font-semibold text-sm text-slate-900">{ft.name}</div>
+                </div>
+                {isSelected && <Icon.Check width="20" height="20" className="text-brand-600"/>}
+                {disabled && !noAllowedForms && <Badge kind="slate">Not allowed for this customer</Badge>}
+              </div>
+              <div className="text-xs text-slate-600 leading-relaxed">{ft.desc}</div>
+            </button>
+          );
+        })}
+      </div>
+
+      {customer && customer.treadnet_enrolled && selected === 'NW' && (
+        <Panel className="mt-4 px-4 py-3 bg-brand-50 border-brand-200">
+          <div className="flex items-start gap-3">
+            <Icon.Sparkles width="18" height="18" className="text-brand-600 flex-shrink-0 mt-0.5"/>
+            <div className="text-sm text-brand-900">
+              <span className="font-semibold">TreadNet path active on NW.</span> <span className="text-brand-700">signed_by, driver_phone, and delivery_receipt will be suppressed in Stage 2.</span>
+            </div>
+          </div>
+        </Panel>
+      )}
+
+      <NavRow onBack={() => go(ROUTES.LANDING)} backLabel="Back to Dashboard"
+        next={{ disabled: !selected || noAllowedForms, onClick: () => go(ROUTES.CUSTOMER), label: 'Continue · Customer' }} />
+    </WizardLayout>
+  );
+}
+
+/* ─────────────────────────────────────── SCREEN: CUSTOMER SEARCH */
+
+function CustomerSearchScreen() {
+  const { state, dispatch } = useApp();
+  const [q, setQ] = useState('');
+  const [results, setResults] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const selected = state.form.customer;
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    mockSearchCustomers(q).then(r => { if (alive) { setResults(r); setLoading(false); } });
+    return () => { alive = false; };
+  }, [q]);
+
+  const isEligible = selected && selected.eligible;
+
+  return (
+    <WizardLayout title="Find the customer" subtitle="Search by name, account number, or location code. Eligibility is checked in real time.">
+      <Panel className="p-1">
+        <div className="flex items-center gap-2 px-3 py-2">
+          <Icon.Search width="18" height="18" className="text-slate-400"/>
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder='Try "amaz", "penske", "BSTN", or just browse…'
+            className="flex-1 text-sm outline-none bg-transparent"
+            data-tour="customer-search"
+            autoFocus
+          />
+          {loading && <Spinner size={16}/>}
+        </div>
+      </Panel>
+
+      <div className="mt-3 space-y-2 max-h-[400px] overflow-y-auto">
+        {results.map(c => {
+          const isSel = selected && selected.num === c.num;
+          return (
+            <button
+              key={c.num}
+              onClick={() => dispatch({ type:'SET_CUSTOMER', customer: c })}
+              className={cx(
+                'w-full text-left px-4 py-3 rounded-lg border transition-all',
+                isSel ? 'border-brand-600 bg-brand-50' : 'border-slate-200 bg-white hover:border-slate-300'
+              )}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 mb-1 flex-wrap">
+                    <span className="font-mono text-xs text-slate-500">{c.num}</span>
+                    {c.eligible
+                      ? <Badge kind="green"><Icon.Check width="12" height="12"/> Eligible</Badge>
+                      : <Badge kind="red"><Icon.AlertTriangle width="12" height="12"/> Not Eligible</Badge>}
+                    {c.is_hardcoded && <Badge kind="blue">Contract Locked</Badge>}
+                    {c.treadnet_enrolled && <Badge kind="brand">TreadNet</Badge>}
+                    {c.copayment === 'X' && <Badge kind="amber">Copayment</Badge>}
+                  </div>
+                  <div className="font-medium text-sm text-slate-900 truncate">{c.name}</div>
+                  <div className="text-xs text-slate-500 mt-0.5">{c.class_code ? c.class_code + ' · ' : ''}{c.loc}</div>
+                  {!c.eligible && c.failed_checks && (
+                    <div className="text-xs text-rose-700 mt-1">Not Eligible — {c.failed_checks.join(' · ')}</div>
+                  )}
+                </div>
+                {isSel && <Icon.Check width="20" height="20" className="text-brand-600 flex-shrink-0 mt-1"/>}
+              </div>
+            </button>
+          );
+        })}
+        {!loading && results.length === 0 && (
+          <Panel className="px-4 py-8 text-center text-sm text-slate-500">No customers match "{q}". Try a different search.</Panel>
+        )}
+      </div>
+
+      {selected && !selected.eligible && (
+        <IneligibilityPanel customer={selected} onBack={() => dispatch({ type:'SET_CUSTOMER', customer: null })} />
+      )}
+
+      {selected && selected.eligible && (
+        <div className="mt-4">
+          <SLACard customer={selected}/>
+        </div>
+      )}
+
+      <NavRow onBack={() => go(ROUTES.FORM_TYPE)}
+        next={{ disabled: !isEligible, onClick: () => go(ROUTES.HEADER), label: 'Continue · Header Fields' }} />
+    </WizardLayout>
+  );
+}
+
+/* ─────────────────────────────────────── SCREEN: HEADER FIELDS */
+
+function HeaderFieldsScreen() {
+  const { state, dispatch } = useApp();
+  const f = state.form;
+  const customer = f.customer;
+
+  const reps = useMemo(() => SEED_SALES_REPS.filter(r => r.store === f.storeId).map(r => ({ value:r.id, label:r.name })), [f.storeId]);
+  const storeOpts = SEED_STORES.map(s => ({ value:s.id, label:s.label }));
+
+  const ready = customer && f.formType && f.storeId && f.salesRepId && f.vehicleStatus && (f.formType !== 'GW' || f.govProgramCode);
+
+  const collectMissingStage1 = () => {
+    const out = [];
+    if (!f.formType) out.push({ label:'Form Type' });
+    if (!f.storeId) out.push({ label:'Store' });
+    if (!f.salesRepId) out.push({ label:'Sales Rep' });
+    if (!f.vehicleStatus) out.push({ label:'Vehicle Status' });
+    if (f.formType === 'GW' && !f.govProgramCode) out.push({ label:'GS Program Code', hint:'required for GW form' });
+    return out;
+  };
+
+  const tryGenerate = () => {
+    const missing = collectMissingStage1();
+    if (missing.length > 0) {
+      dispatch({ type:'OPEN_MISSING', fields: missing, target: () => onGenerate() });
+    } else {
+      onGenerate();
+    }
+  };
+
+  const onGenerate = async (forceOutcome) => {
+    dispatch({ type:'GEN_WO_START' });
+    const r = await mockGenerateWO({ customer, formType: f.formType, storeId: f.storeId, forceOutcome });
+    if (r.status === 'allocated') {
+      dispatch({ type:'GEN_WO_OK', wo: r.wo_number });
+      dispatch({ type:'TOAST', toast: { kind:'ok', msg: 'WO ' + r.wo_number + ' allocated' } });
+      go(ROUTES.HEADER_DETAIL);
+    } else {
+      dispatch({ type:'GEN_WO_FAIL', error: { status: r.status, reason: r.reason, rule_codes: r.rule_codes, hint: r.hint } });
+    }
+  };
+
+  if (!customer) {
+    return (
+      <WizardLayout title="Header fields" subtitle="">
+        <Panel className="px-6 py-12 text-center">
+          <Icon.AlertTriangle width="36" height="36" className="mx-auto text-amber-500 mb-3"/>
+          <div className="text-sm font-medium text-slate-900">No customer selected</div>
+          <div className="text-xs text-slate-500 mt-1 mb-4">Pick a customer first to continue.</div>
+          <Button kind="primary" onClick={() => go(ROUTES.CUSTOMER)}>Back to Customer Search</Button>
+        </Panel>
+      </WizardLayout>
+    );
+  }
+
+  return (
+    <WizardLayout title="Header fields" subtitle="Identify the store, sales rep, and vehicle context before reserving a WO number.">
+      <Panel className="px-4 py-3 mb-4 bg-slate-50">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div className="flex items-center gap-3">
+            <Icon.User width="16" height="16" className="text-slate-500"/>
+            <span className="font-medium text-sm text-slate-900">{customer.name}</span>
+            <span className="font-mono text-xs text-slate-500">{customer.num}</span>
+            <Badge kind="brand">{f.formType}</Badge>
+          </div>
+          <button onClick={() => go(ROUTES.CUSTOMER)} className="text-xs text-brand-600 hover:underline">Change customer</button>
+        </div>
+      </Panel>
+
+      <Panel className="p-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <Field label="Store" required>
+            <div data-tour="store-select">
+              <Select value={f.storeId} onChange={(v) => dispatch({ type:'SET_STORE', id: v })} options={storeOpts} placeholder="Pick a store"/>
+            </div>
+          </Field>
+          <Field label="Sales Rep" required hint={f.storeId ? reps.length + ' reps at this store' : 'Pick a store first'}>
+            <Select value={f.salesRepId} onChange={(v) => dispatch({ type:'SET_FIELD', key:'salesRepId', value: v })} options={reps} disabled={!f.storeId} placeholder={f.storeId ? 'Pick a rep' : '—'}/>
+          </Field>
+          <Field label="Vehicle Status" required>
+            <Select value={f.vehicleStatus} onChange={(v) => dispatch({ type:'SET_FIELD', key:'vehicleStatus', value: v })} options={[
+              { value:'in_shop', label:'In Shop' },
+              { value:'on_site', label:'On Site' },
+              { value:'road_call', label:'Road Call' },
+              { value:'towed', label:'Towed In' }
+            ]}/>
+          </Field>
+          {f.formType === 'GW' && (
+            <Field label="GS Program Code" required hint="GW form requires GSA program code">
+              <Select value={f.govProgramCode} onChange={(v) => dispatch({ type:'SET_FIELD', key:'govProgramCode', value: v })} options={GS_PROGRAM_CODES}/>
+            </Field>
+          )}
+          {f.formType === 'NW' && (
+            <Field label="ADRS DR Type" hint="Optional — NW only">
+              <Select value={f.adrsDrType} onChange={(v) => dispatch({ type:'SET_FIELD', key:'adrsDrType', value: v })} options={ADRS_DR_TYPE} placeholder="Optional"/>
+            </Field>
+          )}
+          {f.formType === 'NW' && (
+            <Field label="ADRS DR Class" hint="Optional — NW only">
+              <Select value={f.adrsDrClass} onChange={(v) => dispatch({ type:'SET_FIELD', key:'adrsDrClass', value: v })} options={ADRS_DR_CLASS} placeholder="Optional"/>
+            </Field>
+          )}
+          <Field label="Emergency Flag" hint="Auto-defaults ON after store cutoff time">
+            <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer pt-1">
+              <input type="checkbox" checked={f.emergencyFlag} onChange={(e) => dispatch({ type:'SET_FIELD', key:'emergencyFlag', value: e.target.checked })}/>
+              <span>Emergency dispatch</span>
+            </label>
+          </Field>
+        </div>
+      </Panel>
+
+      {state.generateError && (
+        <Panel className={cx('mt-4 px-4 py-3 border',
+          state.generateError.status === 'timeout' ? 'bg-amber-50 border-amber-200' :
+          state.generateError.status === 'exception' ? 'bg-rose-50 border-rose-200' :
+          'bg-rose-50 border-rose-200')}>
+          <div className="flex items-start gap-3">
+            <Icon.AlertTriangle width="20" height="20" className={cx('flex-shrink-0 mt-0.5', state.generateError.status === 'timeout' ? 'text-amber-600' : 'text-rose-600')}/>
+            <div className="flex-1">
+              <div className={cx('font-semibold text-sm', state.generateError.status === 'timeout' ? 'text-amber-900' : 'text-rose-900')}>
+                {state.generateError.status === 'timeout' && 'IBM i Unreachable · timeout'}
+                {state.generateError.status === 'exception' && 'IBM i Exception'}
+                {state.generateError.status === 'hardblock' && 'IBM i Hardblock'}
+              </div>
+              <div className={cx('text-sm mt-1', state.generateError.status === 'timeout' ? 'text-amber-700' : 'text-rose-700')}>{state.generateError.reason}</div>
+              {state.generateError.rule_codes && (
+                <div className="text-xs mt-1 text-slate-600">
+                  Rule code{state.generateError.rule_codes.length > 1 ? 's' : ''}: {state.generateError.rule_codes.map((c, i) => <span key={i} className="font-mono mr-1">{c}</span>)}
+                </div>
+              )}
+              {state.generateError.hint && <div className="text-xs mt-1 text-slate-600 italic">{state.generateError.hint}</div>}
+              <div className="mt-3 flex items-center gap-2">
+                <Button kind="primary" size="sm" onClick={() => onGenerate()}><Icon.ArrowRight width="14" height="14"/> Retry Handshake</Button>
+                {state.generateError.status === 'hardblock' && (
+                  <Button kind="ghost" size="sm" onClick={() => go(ROUTES.CUSTOMER)}>Back to Customer</Button>
+                )}
+              </div>
+              <div className="text-xs text-slate-400 mt-3">Demo · force outcome:
+                {' '}<button onClick={() => onGenerate('timeout')} className="underline hover:text-slate-700">timeout</button>
+                {' '}<button onClick={() => onGenerate('exception')} className="underline hover:text-slate-700">exception</button>
+              </div>
+            </div>
+          </div>
+        </Panel>
+      )}
+
+      <NavRow onBack={() => go(ROUTES.CUSTOMER)}
+        next={{ disabled: state.generatingWO, onClick: tryGenerate,
+                label: state.generatingWO ? 'Generating…' : 'Generate Work Order',
+                icon: state.generatingWO ? <Spinner size={14}/> : <Icon.ArrowRight width="16" height="16"/>,
+                dataTour:'generate-wo' }} />
+
+      {state.generatingWO && <GenerateWoOverlay/>}
+    </WizardLayout>
+  );
+}
+
+/* ─────────────────────────────────────── SCREEN: HEADER DETAIL */
+
+function HeaderDetailScreen() {
+  const { state, dispatch } = useApp();
+  const f = state.form;
+
+  if (!f.customer || !f.woNumber) {
+    return (
+      <WizardLayout title="Header detail" subtitle="">
+        <Panel className="px-6 py-12 text-center">
+          <Icon.AlertTriangle width="36" height="36" className="mx-auto text-amber-500 mb-3"/>
+          <div className="text-sm font-medium text-slate-900">Generate a Work Order first</div>
+          <div className="text-xs text-slate-500 mt-1 mb-4">Go back to Header Fields to reserve a WO number.</div>
+          <Button kind="primary" onClick={() => go(ROUTES.HEADER)}>Back to Header Fields</Button>
+        </Panel>
+      </WizardLayout>
+    );
+  }
+
+  const setNested = (parent, key, value) => dispatch({ type:'SET_NESTED', parent, key, value });
+  const WHEEL_POS = ['FL','FR','DRA-O','DRA-I','DRB-O','DRB-I','TLA-O','TLA-I'];
+  const treadnetSuppress = f.customer.treadnet_enrolled && f.formType === 'NW';
+
+  const onUnitNoChange = (val) => {
+    setNested('vehicle','unit_no', val);
+    const dup = mockFindDuplicateWO(f.customer.num, val);
+    if (dup) dispatch({ type:'OPEN_DUP_MODAL', modal: dup });
+  };
+
+  const collectMissingDetail = () => {
+    const out = [];
+    if (!f.location.street) out.push({ label:'Location · Street address' });
+    if (!f.location.city) out.push({ label:'Location · City' });
+    if (!f.location.state) out.push({ label:'Location · State' });
+    if (!f.location.zip) out.push({ label:'Location · ZIP' });
+    if (f.driver.driver_present) {
+      if (!f.driver.first_name) out.push({ label:'Driver · First name' });
+      if (!f.driver.phone) out.push({ label:'Driver · Work telephone' });
+    }
+    if (!f.vehicle.equipment_type) out.push({ label:'Service Vehicle · Equipment type' });
+    if (!f.vehicle.unit_no) out.push({ label:'Service Vehicle · Unit #' });
+    return out;
+  };
+
+  const tryContinueToLineItems = () => {
+    const missing = collectMissingDetail();
+    if (missing.length > 0) {
+      dispatch({ type:'OPEN_MISSING', fields: missing, target: ROUTES.LINE_ITEMS });
+    } else {
+      go(ROUTES.LINE_ITEMS);
+    }
+  };
+
+  return (
+    <WizardLayout title="Header detail" subtitle="Capture customer, caller, driver, location, vehicle, and additional info. Defaults pre-filled from the customer master." banner={<WoBanner woNumber={f.woNumber} customer={f.customer} />}>
+      <SLACard customer={f.customer} sticky/>
+      <div className="space-y-3">
+
+        <Section title="Customer Info" icon={<Icon.User width="18" height="18"/>} defaultOpen={false} badge={<Badge kind={f.customer.copayment === 'X' ? 'amber' : 'slate'}>{f.customer.copayment === 'X' ? 'NON-AR · pay at counter' : 'AR · billed'}</Badge>}>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+            <Meta label="Customer #" value={f.customer.num}/>
+            <Meta label="Customer Name" value={f.customer.name}/>
+            <Meta label="Email" value={f.customer.email}/>
+            <Meta label="Class" value={f.customer.class_code}/>
+            <div className="md:col-span-2">
+              <div className="text-xs uppercase tracking-wider text-slate-500 font-medium">Customer Address</div>
+              <div className="text-sm text-slate-900">{f.customer.def && (f.customer.def.street + ', ' + f.customer.def.city + ', ' + f.customer.def.state + ' ' + f.customer.def.zip)}</div>
+            </div>
+          </div>
+        </Section>
+
+        <Section title="Caller Info" icon={<Icon.User width="18" height="18"/>}>
+          <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer mb-4">
+            <input type="checkbox" checked={f.callerIsDriver} onChange={(e) => dispatch({ type:'SET_CALLER_IS_DRIVER', value: e.target.checked })}/>
+            <span>The caller is the driver <span className="text-slate-500">(auto-copy Caller → Driver as you type)</span></span>
+          </label>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Field label="First Name">
+              <Input value={f.caller.first_name} onChange={(v) => setNested('caller','first_name',v)}/>
+            </Field>
+            <Field label="Last Name">
+              <Input value={f.caller.last_name} onChange={(v) => setNested('caller','last_name',v)}/>
+            </Field>
+            <div className="grid grid-cols-12 gap-2 md:col-span-2">
+              <div className="col-span-2"><Field label="CC"><Input value={f.caller.phone_cc} onChange={(v) => setNested('caller','phone_cc',v)} placeholder="+1"/></Field></div>
+              <div className="col-span-7"><Field label="Phone Number"><Input value={f.caller.phone_main} onChange={(v) => setNested('caller','phone_main',v)} placeholder="570-555-0142"/></Field></div>
+              <div className="col-span-3"><Field label="Ext"><Input value={f.caller.phone_ext} onChange={(v) => setNested('caller','phone_ext',v)} placeholder="optional"/></Field></div>
+            </div>
+          </div>
+          {treadnetSuppress && (
+            <Panel className="mt-4 px-3 py-2 bg-brand-50 border-brand-200 text-xs text-brand-900">
+              TreadNet path active on NW — signed_by, driver_phone, delivery_receipt suppressed (POS path).
+            </Panel>
+          )}
+        </Section>
+
+        <Section title="Driver Info" icon={<Icon.User width="18" height="18"/>}>
+          <div className="flex items-center gap-2 mb-4">
+            <span className="text-xs uppercase tracking-wider text-slate-500 font-medium">Driver Presence:</span>
+            <button type="button" onClick={() => dispatch({ type:'SET_DRIVER_PRESENT', value: true })}
+              className={cx('px-3 py-1 rounded-md text-xs font-medium border', f.driver.driver_present ? 'bg-brand-600 text-white border-brand-600' : 'bg-white text-slate-700 border-slate-300')}>
+              Driver Present
+            </button>
+            <button type="button" onClick={() => dispatch({ type:'SET_DRIVER_PRESENT', value: false })}
+              className={cx('px-3 py-1 rounded-md text-xs font-medium border', !f.driver.driver_present ? 'bg-brand-600 text-white border-brand-600' : 'bg-white text-slate-700 border-slate-300')}>
+              Dropped Unit
+            </button>
+          </div>
+          {f.driver.driver_present && !treadnetSuppress && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+              <Field label="Driver First Name" required>
+                <Input value={f.driver.first_name} onChange={(v) => setNested('driver','first_name',v)}/>
+              </Field>
+              <Field label="Driver Last Name">
+                <Input value={f.driver.last_name} onChange={(v) => setNested('driver','last_name',v)}/>
+              </Field>
+              <Field label="Work Telephone #" required>
+                <Input value={f.driver.phone} onChange={(v) => setNested('driver','phone',v)} placeholder="e.g. 570-555-0142"/>
+              </Field>
+              <Field label={<HardcodedLabel base="Signed by" customer={f.customer} field="signed_by"/>} hint={!f.customer.is_hardcoded ? 'Defaults to driver name' : null}>
+                <Input value={f.driver.signed_by} onChange={(v) => setNested('driver','signed_by',v)}/>
+                {f.customer.is_hardcoded && f.customer.hardcoded_overrides && f.customer.hardcoded_overrides.signed_by && (
+                  <div className="text-xs text-cyan-700 italic mt-1">{f.customer.hardcoded_overrides.signed_by}</div>
+                )}
+              </Field>
+            </div>
+          )}
+          {!f.driver.driver_present && (
+            <Panel className="px-3 py-2 mb-4 bg-amber-50 border-amber-200 text-xs text-amber-900">
+              Dropped Unit — driver name + phone suppressed. <span className="font-mono">signed_by = "DROPPED"</span>
+            </Panel>
+          )}
+          {treadnetSuppress && f.driver.driver_present && (
+            <Panel className="px-3 py-2 mb-4 bg-brand-50 border-brand-200 text-xs text-brand-900">
+              TreadNet path active on NW — signed_by, driver_phone, delivery_receipt suppressed (POS path).
+            </Panel>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Field label="Approver Name" hint="Person at the customer who authorized this work">
+              <Input value={f.driver.approver_name} onChange={(v) => setNested('driver','approver_name',v)}/>
+            </Field>
+            <Field label="Branch / Division">
+              <Input value={f.driver.branch_division} onChange={(v) => setNested('driver','branch_division',v)}/>
+            </Field>
+            <Field label="Company ID">
+              <Input value={f.driver.company_id} onChange={(v) => setNested('driver','company_id',v)}/>
+            </Field>
+            <Field label="Trailer Hub Reading" hint="Required for Penske trailers">
+              <Input type="number" value={f.driver.trailer_hub_reading} onChange={(v) => setNested('driver','trailer_hub_reading',v)}/>
+            </Field>
+          </div>
+        </Section>
+
+        <Section title="Driver Location" icon={<Icon.Store width="18" height="18"/>} dataTour="location-section">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Field label="Reported Location" hint="Free-form description from the caller">
+              <Input value={f.location.reported_location} onChange={(v) => setNested('location','reported_location',v)} placeholder="e.g. I-95 Mile 47 northbound"/>
+            </Field>
+            <Field label="Location Type" required>
+              <Select value={f.location.location_type} onChange={(v) => setNested('location','location_type',v)} options={[
+                { value:'yard_check', label:'Yard Check' },
+                { value:'in_bay', label:'In Bay' },
+                { value:'roadside', label:'Roadside' }
+              ]}/>
+            </Field>
+            <Field label="Street address" required>
+              <Input value={f.location.street} onChange={(v) => setNested('location','street',v)} placeholder="1234 Commerce Drive"/>
+            </Field>
+            <Field label="City" required>
+              <Input value={f.location.city} onChange={(v) => setNested('location','city',v)}/>
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="State" required>
+                <Select value={f.location.state} onChange={(v) => setNested('location','state',v)} options={['PA','NJ','NY','DE','OH','MD'].map(s => ({ value:s, label:s }))}/>
+              </Field>
+              <Field label="ZIP" required>
+                <Input value={f.location.zip} onChange={(v) => setNested('location','zip',v)} placeholder="e.g. 18702"/>
+              </Field>
+            </div>
+            <Field label="Gate Code">
+              <Input value={f.location.gate_code} onChange={(v) => setNested('location','gate_code',v)} placeholder="#4732"/>
+            </Field>
+            <div className="md:col-span-2">
+              <Field label="Breakdown Location Notes">
+                <Input value={f.location.breakdown_notes} onChange={(v) => setNested('location','breakdown_notes',v)} placeholder="Gate access, landmarks, hazards…"/>
+              </Field>
+            </div>
+          </div>
+        </Section>
+
+        <Section title="Service Vehicle Info" icon={<Icon.Truck width="18" height="18"/>}>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Field label="Equipment Type" required>
+              <Select value={f.vehicle.equipment_type} onChange={(v) => setNested('vehicle','equipment_type',v)} options={EQUIPMENT_TYPES}/>
+            </Field>
+            <Field label={<HardcodedLabel base="Unit / Equipment Number" customer={f.customer} field="unit_no"/>} required hint={!f.customer.is_hardcoded ? 'Try "T-4789" on AMAZON-001 for the duplicate-event demo' : null}>
+              <Input value={f.vehicle.unit_no} onChange={onUnitNoChange} placeholder="e.g. T-4789"/>
+              {f.customer.is_hardcoded && f.customer.hardcoded_overrides && f.customer.hardcoded_overrides.unit_no && (
+                <div className="text-xs text-cyan-700 italic mt-1">{f.customer.hardcoded_overrides.unit_no}</div>
+              )}
+            </Field>
+            {f.vehicle.equipment_type === 'tractor' && (
+              <Field label="Associated Trailer #"><Input value={f.vehicle.associated_trailer_no} onChange={(v) => setNested('vehicle','associated_trailer_no',v)}/></Field>
+            )}
+            {f.vehicle.equipment_type === 'container' && (
+              <Field label="Associated Chassis #"><Input value={f.vehicle.associated_chassis_no} onChange={(v) => setNested('vehicle','associated_chassis_no',v)}/></Field>
+            )}
+            {f.vehicle.equipment_type === 'chassis' && (
+              <Field label="Associated Container #"><Input value={f.vehicle.associated_container_no} onChange={(v) => setNested('vehicle','associated_container_no',v)}/></Field>
+            )}
+            <Field label={<HardcodedLabel base="VIN" customer={f.customer} field="vin"/>} hint={!f.customer.is_hardcoded ? '17-character VIN' : null}>
+              <Input value={f.vehicle.vin} onChange={(v) => setNested('vehicle','vin',v)} placeholder="17 chars"/>
+              {f.customer.is_hardcoded && f.customer.hardcoded_overrides && f.customer.hardcoded_overrides.vin && (
+                <div className="text-xs text-cyan-700 italic mt-1">{f.customer.hardcoded_overrides.vin}</div>
+              )}
+            </Field>
+            <Field label="License Plate">
+              <Input value={f.vehicle.plate} onChange={(v) => setNested('vehicle','plate',v)}/>
+            </Field>
+            <Field label="Vehicle Year">
+              <Input type="number" value={f.vehicle.year} onChange={(v) => setNested('vehicle','year',v)} placeholder="e.g., 2022"/>
+            </Field>
+            <Field label="Vehicle Make">
+              <Input value={f.vehicle.make} onChange={(v) => setNested('vehicle','make',v)} placeholder="e.g., Freightliner"/>
+            </Field>
+            <Field label="Vehicle Model">
+              <Input value={f.vehicle.model} onChange={(v) => setNested('vehicle','model',v)} placeholder="e.g., Cascadia"/>
+            </Field>
+            <Field label="Vehicle Color">
+              <Input value={f.vehicle.color} onChange={(v) => setNested('vehicle','color',v)} placeholder="e.g., white"/>
+            </Field>
+            <Field label="Odometer / Mileage" hint="Used for PM scheduling">
+              <Input type="number" value={f.vehicle.odometer} onChange={(v) => setNested('vehicle','odometer',v)}/>
+            </Field>
+            <Field label="Hour Meter">
+              <Input type="number" value={f.vehicle.hour_meter} onChange={(v) => setNested('vehicle','hour_meter',v)} placeholder="Engine hours"/>
+            </Field>
+            <Field label="Has Cargo / Goods?">
+              <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer pt-1">
+                <input type="checkbox" checked={f.vehicle.has_cargo} onChange={(e) => setNested('vehicle','has_cargo', e.target.checked)}/>
+                <span>Vehicle is loaded</span>
+              </label>
+            </Field>
+            <Field label="Service Date" hint="Optional · when the vehicle becomes accessible">
+              <Input type="datetime-local" value={f.vehicle.service_date} onChange={(v) => setNested('vehicle','service_date',v)}/>
+            </Field>
+            <Field label="Chassis Number" hint="Distinct from Associated Chassis #">
+              <Input value={f.vehicle.chassis_number} onChange={(v) => setNested('vehicle','chassis_number',v)}/>
+            </Field>
+          </div>
+
+          <div className="mt-5 pt-4 border-t border-slate-200">
+            <div className="font-medium text-xs uppercase tracking-wider text-slate-500 mb-3">Tire & Wheel</div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <Field label="Wheel Positions" hint="Pick the positions affected by this WO.">
+                <div className="flex flex-wrap gap-1.5">
+                  {WHEEL_POS.map(pos => {
+                    const on = f.wheel.positions.indexOf(pos) >= 0;
+                    return (
+                      <button key={pos} type="button" onClick={() => dispatch({ type:'TOGGLE_WHEEL_POS', pos })}
+                        className={cx('px-2.5 py-1 rounded-md text-xs font-mono border transition-colors',
+                          on ? 'bg-brand-600 text-white border-brand-600' : 'bg-white text-slate-700 border-slate-300 hover:border-slate-400')}>
+                        {pos}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Field>
+              <Field label="Tire Size">
+                <Input value={f.wheel.tire_size} onChange={(v) => setNested('wheel','tire_size',v)} placeholder="e.g., 11R22.5"/>
+              </Field>
+              <Field label="Wheel Needed">
+                <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer pt-1">
+                  <input type="checkbox" checked={f.wheel.wheel_needed} onChange={(e) => setNested('wheel','wheel_needed', e.target.checked)}/>
+                  <span>Wheel is needed</span>
+                </label>
+              </Field>
+              {f.wheel.wheel_needed && (
+                <Field label="Wheel Type">
+                  <Select value={f.wheel.wheel_type} onChange={(v) => setNested('wheel','wheel_type', v)} options={[
+                    { value:'aluminium', label:'Aluminium' },
+                    { value:'steel', label:'Steel' }
+                  ]}/>
+                </Field>
+              )}
+            </div>
+            <div className="mt-4">
+              <label className="field-label">Tire Serial #s</label>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                {f.wheel.serial_numbers.map((s, i) => (
+                  <input key={i} value={s}
+                    onChange={(e) => dispatch({ type:'SET_WHEEL_SERIAL', idx: i, value: e.target.value })}
+                    placeholder={'Serial ' + (i+1)}
+                    className="field-input font-mono"/>
+                ))}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">Max 8 serials per WO for OTR tracking.</div>
+            </div>
+          </div>
+
+          <div className="mt-5 pt-4 border-t border-slate-200">
+            <div className="flex items-center gap-2 mb-3 flex-wrap">
+              <div className="font-medium text-xs uppercase tracking-wider text-slate-500">DOT # Entries</div>
+              {f.customer.requires_dot_capture && <Badge kind="brand">Fleet rule · DOT required</Badge>}
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+              {f.vehicle.dot_numbers.map((d, i) => (
+                <input key={i} value={d}
+                  onChange={(e) => dispatch({ type:'SET_DOT_NUMBER', idx: i, value: e.target.value })}
+                  placeholder={'DOT ' + (i+1)}
+                  className="field-input font-mono"/>
+              ))}
+            </div>
+            <div className="text-xs text-slate-500 mt-1">Up to 8 DOT identifiers per vehicle. {f.customer.requires_dot_capture ? 'At least one entry required for this customer\'s fleet contract.' : 'Optional unless the customer\'s fleet rule requires capture.'}</div>
+          </div>
+
+          <div className="mt-5 pt-4 border-t border-slate-200">
+            <Field label="Service Notes">
+              <textarea value={f.vehicle.service_notes} onChange={(e) => setNested('vehicle','service_notes', e.target.value)}
+                rows="3" className="field-input" placeholder="Free-form service notes…"/>
+            </Field>
+          </div>
+        </Section>
+
+        <Section title="Additional Info" icon={<Icon.FileText width="18" height="18"/>}>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Field label="Purchase Order #" hint={f.customer.sla_contract && f.customer.sla_contract.po_format_regex ? 'Format: ' + f.customer.sla_contract.po_format_regex : 'Customer purchase order number'}>
+              <Input value={f.additional.po_number_1} onChange={(v) => setNested('additional','po_number_1',v)} placeholder="Customer's PO number"/>
+            </Field>
+            {f.formType === 'NW' && (
+              <Field label="Secondary PO #" hint="NW only">
+                <Input value={f.additional.po_number_2} onChange={(v) => setNested('additional','po_number_2',v)} placeholder="Secondary / umbrella PO"/>
+              </Field>
+            )}
+            {f.formType === 'NW' && (
+              <Field label="Program # / Lease CD #" hint="NW only">
+                <Input value={f.additional.program_code} onChange={(v) => setNested('additional','program_code',v)} placeholder="Fleet program / lease code"/>
+              </Field>
+            )}
+          </div>
+        </Section>
+      </div>
+
+      <NavRow
+        onBack={() => go(ROUTES.HEADER)}
+        secondary={!f.priceCheckEverRan ? { label:'Save as Draft', onClick: () => { dispatch({ type:'SAVE_DRAFT', step:'header-detail', note:'Header detail in progress' }); go(ROUTES.LANDING); } } : null}
+        next={{ onClick: tryContinueToLineItems, label:'Continue · Line Items' }}
+      />
+
+      {f.duplicateModal && <DuplicateEventModal modal={f.duplicateModal} customer={f.customer} unit_no={f.vehicle.unit_no}/>}
+    </WizardLayout>
+  );
+}
+
+function MissingFieldsModal() {
+  const { state, dispatch } = useApp();
+  if (!state.missingModal) return null;
+  const { fields, target } = state.missingModal;
+  return (
+    <div className="fixed inset-0 bg-slate-900/50 z-40 flex items-center justify-center animate-fade-in p-4">
+      <Panel className="px-6 py-5 max-w-lg w-full">
+        <div className="flex items-start gap-3 mb-4">
+          <Icon.AlertTriangle width="24" height="24" className="text-amber-600 flex-shrink-0 mt-0.5"/>
+          <div>
+            <div className="font-semibold text-slate-900">Some fields are missing</div>
+            <div className="text-sm text-slate-600 mt-1">You can fix them now, or continue anyway and IBM i will validate downstream.</div>
+          </div>
+        </div>
+        <Panel className="px-3 py-3 mb-4 bg-amber-50 border-amber-200">
+          <ul className="text-sm text-amber-900 space-y-1">
+            {fields.map((f, i) => (
+              <li key={i} className="flex items-start gap-2">
+                <span className="text-amber-600">•</span>
+                <span><span className="font-medium">{f.label}</span>{f.hint ? <span className="text-amber-700"> — {f.hint}</span> : null}</span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+        <div className="flex justify-end gap-2">
+          <Button kind="secondary" onClick={() => dispatch({ type:'CLOSE_MISSING' })}>Go Back & Fix</Button>
+          <Button kind="primary" onClick={() => { dispatch({ type:'CLOSE_MISSING' }); if (typeof target === 'function') target(); else if (target) go(target); }}>Continue Anyway</Button>
+        </div>
+      </Panel>
+    </div>
+  );
+}
+
+function DuplicateEventModal({ modal, customer, unit_no }) {
+  const { dispatch } = useApp();
+  const [justification, setJustification] = useState('');
+  return (
+    <div className="fixed inset-0 bg-slate-900/50 z-40 flex items-center justify-center animate-fade-in p-4">
+      <Panel className="px-6 py-5 max-w-lg w-full">
+        <div className="flex items-start gap-3 mb-4">
+          <Icon.AlertTriangle width="24" height="24" className="text-amber-600 flex-shrink-0 mt-0.5"/>
+          <div>
+            <div className="font-semibold text-slate-900">Possible duplicate event</div>
+            <div className="text-sm text-slate-600 mt-1">An existing WO was found for <span className="font-mono">{unit_no}</span> on {customer.name}.</div>
+          </div>
+        </div>
+        <Panel className="px-3 py-2 mb-4 bg-slate-50">
+          <div className="flex items-center gap-3 text-sm">
+            <span className="font-mono font-semibold text-slate-900">{modal.wo_number}</span>
+            <Badge kind="blue">{modal.status}</Badge>
+            <span className="text-slate-500">· created {modal.hours_ago}h ago</span>
+          </div>
+        </Panel>
+        <Field label="Justification (required to continue)" required>
+          <textarea value={justification} onChange={(e) => setJustification(e.target.value)} rows="3" className="field-input"
+            placeholder="e.g., Existing WO is for steer tire; this is for drive tire"/>
+        </Field>
+        <div className="flex justify-end gap-2 mt-4">
+          <Button kind="secondary" onClick={() => dispatch({ type:'CLOSE_DUP_MODAL' })}>Cancel — Use Existing WO</Button>
+          <Button kind="primary" onClick={() => dispatch({ type:'CLOSE_DUP_MODAL' })} disabled={!justification.trim()}>Continue Anyway</Button>
+        </div>
+      </Panel>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────── SCREEN: LINE ITEMS */
+
+function LineItemsScreen() {
+  const { state, dispatch } = useApp();
+  const f = state.form;
+  const [filters, setFilters] = useState({ cat_group:'', cat_sub:'', cls:'', brand:'', size:'', vendor:'', no:'' });
+  const [qty, setQty] = useState(1);
+  const [batchRunning, setBatchRunning] = useState(false);
+
+  if (!f.customer || !f.woNumber) {
+    return (
+      <WizardLayout title="Line items" subtitle="">
+        <Panel className="px-6 py-12 text-center">
+          <Icon.AlertTriangle width="36" height="36" className="mx-auto text-amber-500 mb-3"/>
+          <div className="text-sm font-medium text-slate-900">Generate a Work Order first</div>
+          <div className="text-xs text-slate-500 mt-1 mb-4">Go back to Header Fields to reserve a WO number.</div>
+          <Button kind="primary" onClick={() => go(ROUTES.HEADER)}>Back to Header Fields</Button>
+        </Panel>
+      </WizardLayout>
+    );
+  }
+
+  const setFilter = (k, v) => setFilters(prev => ({ ...prev, [k]: v }));
+  const clearFilters = () => { setFilters({ cat_group:'', cat_sub:'', cls:'', brand:'', size:'', vendor:'', no:'' }); setQty(1); };
+  const isNjStore = SEED_STORES.find(s => s.id === f.storeId && s.state === 'NJ') !== undefined;
+
+  const layerOpts = (field) => catalogUnique(field, filters).map(v => ({ value:v, label:v }));
+  const matches = useMemo(() => {
+    return SEED_CATALOG.filter(it => {
+      for (const k in filters) { if (filters[k] && it[k] !== filters[k]) return false; }
+      return true;
+    });
+  }, [filters]);
+  const selectedItem = matches.length === 1 ? matches[0] : null;
+
+  const addSelected = () => {
+    if (!selectedItem) return;
+    const uid = 'L' + Date.now() + Math.random().toString(36).slice(2,5);
+    dispatch({ type:'ADD_LINE', uid, item: selectedItem, qty });
+    clearFilters();
+  };
+
+  const repriceLine = async (line) => {
+    dispatch({ type:'LINE_PRICING', uid: line.uid });
+    await sleep(300);
+    const tireTotal = f.lineItems.reduce((s, l) => s + (l.item.tire ? (l.uid === line.uid ? line.qty : l.qty) : 0), 0);
+    const res = mockPriceCheckSync(line.item, line.qty, f.customer, f.location.state, tireTotal);
+    if (res.valid) dispatch({ type:'LINE_PRICED', uid: line.uid, pricing: res });
+    else dispatch({ type:'LINE_PRICE_FAIL', uid: line.uid, reason: res.reason });
+  };
+
+  const checkPriceAll = async () => {
+    setBatchRunning(true);
+    for (const l of f.lineItems) dispatch({ type:'LINE_PRICING', uid: l.uid });
+    const r = await mockCheckPriceAll(f.lineItems, f.customer, f.location.state);
+    for (const res of r.results) {
+      if (res.valid) dispatch({ type:'LINE_PRICED', uid: res.uid, pricing: res });
+      else dispatch({ type:'LINE_PRICE_FAIL', uid: res.uid, reason: res.reason });
+    }
+    setBatchRunning(false);
+    dispatch({ type:'TOAST', toast: { kind: r.all_pass ? 'ok' : 'error', msg: r.all_pass ? 'All lines priced and inventory-checked' : 'Some lines failed — see the per-line cards' } });
+  };
+
+  const totals = useMemo(() => {
+    const subtotal = f.lineItems.reduce((s,l) => s + (l.pricing && l.pricing.valid ? l.pricing.ext_price : 0), 0);
+    const tax = f.lineItems.reduce((s,l) => s + (l.pricing && l.pricing.valid ? l.pricing.tax_amt : 0), 0);
+    const tireFee = f.lineItems.reduce((s,l) => s + (l.pricing && l.pricing.valid ? l.pricing.tire_fee_amt : 0), 0);
+    return { subtotal, tax, tireFee, total: subtotal + tax + tireFee };
+  }, [f.lineItems]);
+
+  const allPriced = f.lineItems.length > 0 && f.lineItems.every(l => l.priced);
+  const njStfCount = f.lineItems.filter(l => l.nj_stf).length;
+  const copaymentX = f.customer.copayment === 'X';
+  const hasTireLine = f.lineItems.some(l => l.item && l.item.tire);
+
+  const collectMissingForSubmit = () => {
+    const out = [];
+    if (!allPriced) out.push({ label:'Check Price', hint:'all lines must be priced before Submit' });
+    if (hasTireLine && f.wheel.positions.length === 0) out.push({ label:'Wheel Positions', hint:'tire lines added but no positions chosen' });
+    if (hasTireLine && f.vehicle.dot_numbers.every(d => !d)) out.push({ label:'DOT # Entries', hint:'tire lines added but no DOT numbers captured' });
+    return out;
+  };
+
+  const tryContinueToSubmit = () => {
+    const missing = collectMissingForSubmit();
+    if (missing.length > 0) {
+      dispatch({ type:'OPEN_MISSING', fields: missing, target: ROUTES.SUBMIT });
+    } else {
+      go(ROUTES.SUBMIT);
+    }
+  };
+
+  return (
+    <WizardLayout title="Line items" subtitle="Filter the catalog (7-layer cascade). Each line runs a price check + inventory lookup." banner={<WoBanner woNumber={f.woNumber} customer={f.customer} />}>
+      <Panel className="p-4 mb-3" data-tour="item-search">
+        <div className="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-3">Cascading filter</div>
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
+          <Field label="Category Group"><Select value={filters.cat_group} onChange={(v) => setFilter('cat_group', v || '')} options={layerOpts('cat_group')} placeholder="Any"/></Field>
+          <Field label="Category"><Select value={filters.cat_sub} onChange={(v) => setFilter('cat_sub', v || '')} options={layerOpts('cat_sub')} placeholder="Any"/></Field>
+          <Field label="Class"><Select value={filters.cls} onChange={(v) => setFilter('cls', v || '')} options={layerOpts('cls')} placeholder="Any"/></Field>
+          <Field label="Brand"><Select value={filters.brand} onChange={(v) => setFilter('brand', v || '')} options={layerOpts('brand')} placeholder="Any"/></Field>
+          <Field label="Size"><Select value={filters.size} onChange={(v) => setFilter('size', v || '')} options={layerOpts('size')} placeholder="Any"/></Field>
+          <Field label="Vendor"><Select value={filters.vendor} onChange={(v) => setFilter('vendor', v || '')} options={layerOpts('vendor')} placeholder="Any"/></Field>
+          <Field label="Item #"><Select value={filters.no} onChange={(v) => setFilter('no', v || '')} options={matches.map(m => ({ value:m.no, label:m.no }))} placeholder="Any"/></Field>
+          <Field label="Qty">
+            <input type="number" min="1" max="99" value={qty} onChange={(e) => setQty(Math.max(1, parseInt(e.target.value || '1', 10)))} className="field-input"/>
+          </Field>
+        </div>
+        <div className="flex items-center justify-between">
+          <div className="text-xs text-slate-500">
+            {matches.length === 0 && 'No items match current filters'}
+            {matches.length > 1 && (matches.length + ' items match — narrow further to add')}
+            {matches.length === 1 && (
+              <span>
+                Selected: <span className="font-mono text-slate-900">{matches[0].no}</span> · {matches[0].label} · {fmt$(matches[0].list)} · stock {matches[0].stock === 999 ? '—' : matches[0].stock}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button kind="ghost" size="sm" onClick={clearFilters}>Clear</Button>
+            <Button kind="primary" size="sm" disabled={!selectedItem} onClick={addSelected}>
+              <Icon.Plus width="14" height="14"/> Add to Work Order
+            </Button>
+          </div>
+        </div>
+      </Panel>
+
+      {f.lineItems.length === 0 ? (
+        <Panel className="px-6 py-12 text-center">
+          <Icon.Package width="36" height="36" className="mx-auto text-slate-300 mb-3"/>
+          <div className="text-sm font-medium text-slate-900">No lines yet</div>
+          <div className="text-xs text-slate-500 mt-1">Narrow the filter above to a single item, then click Add. Click "Check Price" after adding to populate prices and validate inventory.</div>
+        </Panel>
+      ) : (
+        <Panel className="overflow-hidden">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
+              <tr>
+                <th className="text-left px-4 py-2 font-medium">Item</th>
+                <th className="text-right px-4 py-2 font-medium w-20">Qty</th>
+                <th className="text-right px-4 py-2 font-medium w-28">Unit price</th>
+                <th className="text-right px-4 py-2 font-medium w-24">Tax</th>
+                <th className="text-right px-4 py-2 font-medium w-24">Tire fee</th>
+                <th className="text-right px-4 py-2 font-medium w-28">Subtotal</th>
+                <th className="px-4 py-2 w-10"></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {f.lineItems.map(l => (
+                <Fragment key={l.uid}>
+                  <tr className="hover:bg-slate-50">
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2 mb-0.5 flex-wrap">
+                        <Badge kind={l.item.cat === 'Tire' ? 'brand' : l.item.cat === 'Battery' ? 'blue' : l.item.cat === 'Labor' ? 'amber' : 'slate'}>{l.item.cat}</Badge>
+                        <span className="font-mono text-xs text-slate-500">{l.item.no}</span>
+                        {l.priced && l.pricing && l.pricing.valid && (
+                          <Badge kind="green"><Icon.Check width="10" height="10"/> GP {l.pricing.gp_pct}%</Badge>
+                        )}
+                        {l.pricing && !l.pricing.valid && (
+                          <Badge kind="red"><Icon.AlertTriangle width="10" height="10"/> {l.pricing.reason}</Badge>
+                        )}
+                        {!l.priced && !l.repricing && l.pricing && (
+                          <button onClick={() => repriceLine(l)} className="text-xs text-amber-700 underline hover:text-amber-900">Re-run price check</button>
+                        )}
+                      </div>
+                      <div className="text-sm text-slate-900">{l.item.label}</div>
+                      <div className="text-xs text-slate-500 mt-0.5 font-mono">{l.item.cat_group} · {l.item.cat_sub} · {l.item.brand} · {l.item.size}</div>
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <input type="number" min="1" value={l.qty}
+                        onChange={(e) => dispatch({ type:'LINE_QTY', uid: l.uid, qty: parseInt(e.target.value || '1', 10) })}
+                        className="w-16 text-right field-input"/>
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums">
+                      {l.repricing ? <Spinner size={14}/> : l.priced && l.pricing && l.pricing.valid ? fmt$(l.pricing.unit_price) : <span className="text-slate-400">—</span>}
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums text-slate-600">
+                      {l.priced && l.pricing && l.pricing.valid ? (l.pricing.tax_pct ? fmt$(l.pricing.tax_amt) : 'Exempt') : <span className="text-slate-400">—</span>}
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums text-slate-600">
+                      {l.priced && l.pricing && l.pricing.valid ? (l.pricing.tire_fee_amt ? fmt$(l.pricing.tire_fee_amt) : '—') : <span className="text-slate-400">—</span>}
+                    </td>
+                    <td className="px-4 py-3 text-right font-semibold tabular-nums">
+                      {l.priced && l.pricing && l.pricing.valid ? fmt$(l.pricing.ext_price + l.pricing.tax_amt + l.pricing.tire_fee_amt) : <span className="text-slate-400">—</span>}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <button onClick={() => dispatch({ type:'REMOVE_LINE', uid: l.uid })} className="text-slate-400 hover:text-rose-600">
+                        <Icon.Trash width="16" height="16"/>
+                      </button>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td colSpan="7" className="px-4 pb-3 bg-slate-50/50">
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        {l.item.tire && (
+                          <Fragment>
+                            <Field label="Repair or Replace">
+                              <Select value={l.repair_or_replace || ''} onChange={(v) => dispatch({ type:'SET_LINE_META', uid: l.uid, key:'repair_or_replace', value: v })}
+                                options={[{ value:'replace', label:'Replace' }, { value:'repair', label:'Repair' }]} placeholder="—"/>
+                            </Field>
+                            <Field label="Backup Brand">
+                              <Input value={l.backup_brand || ''} onChange={(v) => dispatch({ type:'SET_LINE_META', uid: l.uid, key:'backup_brand', value: v })}/>
+                            </Field>
+                            <Field label="DOT Applied">
+                              <Input value={l.dot_applied || ''} onChange={(v) => dispatch({ type:'SET_LINE_META', uid: l.uid, key:'dot_applied', value: v })}/>
+                            </Field>
+                          </Fragment>
+                        )}
+                        <div className={l.item.tire ? 'md:col-span-3' : 'md:col-span-3'}>
+                          <Field label="Line Notes">
+                            <textarea value={l.line_notes || ''} onChange={(e) => dispatch({ type:'SET_LINE_META', uid: l.uid, key:'line_notes', value: e.target.value })}
+                              rows="2" className="field-input" placeholder="Per-line annotations…"/>
+                          </Field>
+                        </div>
+                        {isNjStore && (
+                          <div className="md:col-span-3">
+                            <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                              <input type="checkbox" checked={!!l.nj_stf} onChange={(e) => dispatch({ type:'SET_LINE_META', uid: l.uid, key:'nj_stf', value: e.target.checked })}/>
+                              <span>NJ STF (Solid Waste Tire Fee) flagged for this line {l.item.tire ? '' : <span className="text-xs text-slate-500">· typically tire-related</span>}</span>
+                            </label>
+                          </div>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+          <div className="border-t border-slate-200 bg-slate-50 px-4 py-3">
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Badge kind={copaymentX ? 'amber' : 'slate'}>{copaymentX ? 'c0pymt X · pay at counter' : 'c0pymt blank · billed'}</Badge>
+                {isNjStore
+                  ? <Badge kind={njStfCount > 0 ? 'amber' : 'slate'}>NJ STF · {njStfCount > 0 ? (njStfCount + ' lines flagged') : 'none flagged'}</Badge>
+                  : <Badge kind="slate">NJ STF · n/a</Badge>}
+                <Button kind="primary" size="sm" onClick={checkPriceAll} disabled={batchRunning || f.lineItems.length === 0}>
+                  {batchRunning ? <Fragment><Spinner size={12}/> Checking…</Fragment> : <Fragment><Icon.Check width="12" height="12"/> Check Price</Fragment>}
+                </Button>
+              </div>
+              <div className="w-full max-w-sm space-y-1.5">
+                <Row label="Subtotal" value={fmt$(totals.subtotal)}/>
+                <Row label="Tax" value={fmt$(totals.tax)}/>
+                <Row label="Tire fee" value={fmt$(totals.tireFee)}/>
+                <div className="border-t border-slate-300 pt-1.5 mt-1.5">
+                  <Row label="Total" value={fmt$(totals.total)} bold/>
+                </div>
+              </div>
+            </div>
+          </div>
+        </Panel>
+      )}
+
+      <NavRow
+        onBack={() => go(ROUTES.HEADER_DETAIL)}
+        secondary={!f.priceCheckEverRan ? { label:'Save as Draft', onClick: () => { dispatch({ type:'SAVE_DRAFT', step:'line-items', note:'Line items in progress' }); go(ROUTES.LANDING); } } : null}
+        next={{ onClick: tryContinueToSubmit, label:'Continue · Submit' }}
+      />
+    </WizardLayout>
+  );
+}
+
+/* ─────────────────────────────────────── SCREEN: SUBMIT */
+
+function SubmitScreen() {
+  const { state, dispatch } = useApp();
+  const f = state.form;
+
+  if (!f.customer || !f.woNumber) {
+    return (
+      <WizardLayout title="Submit" subtitle="">
+        <Panel className="px-6 py-12 text-center">
+          <Icon.AlertTriangle width="36" height="36" className="mx-auto text-amber-500 mb-3"/>
+          <div className="text-sm font-medium text-slate-900">Nothing to submit yet</div>
+          <Button kind="primary" onClick={() => go(ROUTES.LANDING)} className="mt-4">Back to Dashboard</Button>
+        </Panel>
+      </WizardLayout>
+    );
+  }
+
+  const totals = useMemo(() => {
+    const subtotal = f.lineItems.reduce((s,l) => s + (l.pricing && l.pricing.valid ? l.pricing.ext_price : 0), 0);
+    const tax = f.lineItems.reduce((s,l) => s + (l.pricing && l.pricing.valid ? l.pricing.tax_amt : 0), 0);
+    const tireFee = f.lineItems.reduce((s,l) => s + (l.pricing && l.pricing.valid ? l.pricing.tire_fee_amt : 0), 0);
+    return { subtotal, tax, tireFee, total: subtotal + tax + tireFee };
+  }, [f.lineItems]);
+
+  const onSubmit = async (forceOutcome) => {
+    dispatch({ type:'SUBMIT_START' });
+    const r = await mockSubmit({ wo_number: f.woNumber, forceOutcome });
+    if (r.status === 'submitted') {
+      dispatch({ type:'SUBMIT_OK' });
+      dispatch({ type:'TOAST', toast: { kind:'ok', msg: 'Work order ' + f.woNumber + ' saved to FSO · inventory locked' } });
+      go(ROUTES.ASSIGN_TECH);
+    } else {
+      dispatch({ type:'SUBMIT_FAIL', error: { status: r.status, message: r.message } });
+    }
+  };
+
+  return (
+    <WizardLayout title="Review & submit" subtitle="One last look. Submitting commits the work order and locks inventory." banner={<WoBanner woNumber={f.woNumber} customer={f.customer} />}>
+      <div className="space-y-3">
+        <Section title="Stage 1 · Setup" icon={<Icon.FileText width="18" height="18"/>}>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+            <Meta label="Form type" value={f.formType}/>
+            <Meta label="Store" value={(SEED_STORES.find(s => s.id === f.storeId) || {}).label}/>
+            <Meta label="Sales Rep" value={(SEED_SALES_REPS.find(r => r.id === f.salesRepId) || {}).name}/>
+            <Meta label="Vehicle Status" value={f.vehicleStatus}/>
+            {f.govProgramCode && <Meta label="GS Program Code" value={f.govProgramCode}/>}
+            {f.adrsDrType && <Meta label="ADRS DR Type" value={f.adrsDrType}/>}
+            {f.adrsDrClass && <Meta label="ADRS DR Class" value={f.adrsDrClass}/>}
+            <Meta label="Emergency Flag" value={f.emergencyFlag ? 'ON' : 'off'}/>
+          </div>
+        </Section>
+        <Section title="Caller Info" icon={<Icon.User width="18" height="18"/>}>
+          {f.caller.first_name || f.caller.last_name
+            ? <div className="text-sm text-slate-700">{f.caller.first_name} {f.caller.last_name} · {f.caller.phone_cc} {f.caller.phone_main}{f.caller.phone_ext ? ' x' + f.caller.phone_ext : ''}</div>
+            : <div className="text-sm text-slate-400 italic">Not filled</div>}
+          {f.callerIsDriver && <div className="text-xs text-emerald-700 mt-1">Caller is the driver — fields mirrored.</div>}
+        </Section>
+        <Section title="Driver Location" icon={<Icon.Store width="18" height="18"/>}>
+          {f.location.reported_location && <div className="text-sm text-slate-700">{f.location.reported_location}</div>}
+          <div className="text-sm text-slate-700">{f.location.street}, {f.location.city}, {f.location.state} {f.location.zip}</div>
+          {f.location.location_type && <div className="text-xs text-slate-500 mt-1">Location Type: {f.location.location_type}</div>}
+          {f.location.gate_code && <div className="text-xs text-slate-500">Gate code: <span className="font-mono">{f.location.gate_code}</span></div>}
+          {f.location.breakdown_notes && <div className="text-xs text-slate-500 mt-1">Notes: {f.location.breakdown_notes}</div>}
+        </Section>
+        <Section title="Driver" icon={<Icon.User width="18" height="18"/>}>
+          {!f.driver.driver_present
+            ? <div className="text-sm text-amber-700">Dropped Unit · signed_by = DROPPED</div>
+            : <div className="text-sm text-slate-700">{f.driver.first_name} {f.driver.last_name} · {f.driver.phone}</div>}
+          {f.driver.approver_name && <div className="text-xs text-slate-500 mt-1">Approver: {f.driver.approver_name}</div>}
+          {(f.driver.branch_division || f.driver.company_id) && <div className="text-xs text-slate-500">{f.driver.branch_division}{f.driver.branch_division && f.driver.company_id ? ' · ' : ''}{f.driver.company_id}</div>}
+          {f.driver.trailer_hub_reading && <div className="text-xs text-slate-500">Trailer hub reading: {f.driver.trailer_hub_reading}</div>}
+        </Section>
+        <Section title="Service Vehicle" icon={<Icon.Truck width="18" height="18"/>}>
+          <div className="text-sm text-slate-700">{f.vehicle.equipment_type} · Unit {f.vehicle.unit_no}{f.vehicle.vin ? ' · VIN ' + f.vehicle.vin : ''}</div>
+          {(f.vehicle.year || f.vehicle.make || f.vehicle.model || f.vehicle.color) && <div className="text-xs text-slate-500 mt-1">{f.vehicle.year} {f.vehicle.make} {f.vehicle.model}{f.vehicle.color ? ' · ' + f.vehicle.color : ''}</div>}
+          {(f.vehicle.odometer || f.vehicle.hour_meter) && <div className="text-xs text-slate-500">{f.vehicle.odometer && ('Odo: ' + f.vehicle.odometer)} {f.vehicle.hour_meter && (' · Hours: ' + f.vehicle.hour_meter)}</div>}
+          {f.wheel.tire_size && <div className="text-xs text-slate-500">Tire size: {f.wheel.tire_size}{f.wheel.positions.length > 0 ? ' · positions: ' + f.wheel.positions.join(', ') : ''}</div>}
+          {f.vehicle.service_notes && <div className="text-xs text-slate-500 mt-1">Service notes: {f.vehicle.service_notes}</div>}
+        </Section>
+        <Section title="Additional Info" icon={<Icon.FileText width="18" height="18"/>}>
+          {f.additional.po_number_1 || f.additional.po_number_2 || f.additional.program_code
+            ? (
+              <div className="text-sm text-slate-700 space-y-0.5">
+                {f.additional.po_number_1 && <div>PO #: <span className="font-mono">{f.additional.po_number_1}</span></div>}
+                {f.additional.po_number_2 && <div>Secondary PO #: <span className="font-mono">{f.additional.po_number_2}</span></div>}
+                {f.additional.program_code && <div>Program / Lease CD: <span className="font-mono">{f.additional.program_code}</span></div>}
+              </div>
+            )
+            : <div className="text-sm text-slate-400 italic">No PO captured</div>}
+        </Section>
+        <Section title={'Line items (' + f.lineItems.length + ')'} icon={<Icon.Package width="18" height="18"/>}>
+          <div className="space-y-1.5">
+            {f.lineItems.map(l => (
+              <div key={l.uid} className="flex items-center justify-between text-sm">
+                <div>
+                  <span className="font-mono text-xs text-slate-500 mr-2">{l.item.no}</span>
+                  <span className="text-slate-900">{l.item.label}</span>
+                  <span className="text-slate-500 ml-1">× {l.qty}</span>
+                </div>
+                <div className="font-medium tabular-nums">{fmt$(l.pricing.ext_price + l.pricing.tax_amt + l.pricing.tire_fee_amt)}</div>
+              </div>
+            ))}
+            <div className="border-t border-slate-200 pt-2 mt-2">
+              <Row label="Total" value={fmt$(totals.total)} bold/>
+            </div>
+          </div>
+        </Section>
+      </div>
+
+      {state.submitError && (
+        <Panel className={cx('mt-4 px-4 py-3 border',
+          state.submitError.status === 'period_closed' ? 'bg-amber-50 border-amber-200' : 'bg-rose-50 border-rose-200')}>
+          <div className="flex items-start gap-3">
+            <Icon.AlertTriangle width="20" height="20" className={cx('flex-shrink-0 mt-0.5', state.submitError.status === 'period_closed' ? 'text-amber-600' : 'text-rose-600')}/>
+            <div className="flex-1">
+              <div className={cx('font-semibold text-sm', state.submitError.status === 'period_closed' ? 'text-amber-900' : 'text-rose-900')}>
+                {state.submitError.status === 'period_closed' ? 'Period Closed · manager override required' : 'Submit Blocked'}
+              </div>
+              <div className={cx('text-sm mt-1', state.submitError.status === 'period_closed' ? 'text-amber-700' : 'text-rose-700')}>{state.submitError.message}</div>
+              <div className="mt-3 flex items-center gap-2">
+                <Button kind="secondary" size="sm" onClick={() => dispatch({ type:'CLEAR_SUBMIT_ERR' })}>Back to Review</Button>
+                <Button kind="primary" size="sm" onClick={() => onSubmit()}>Retry Submit</Button>
+              </div>
+            </div>
+          </div>
+        </Panel>
+      )}
+
+      <NavRow
+        onBack={() => go(ROUTES.LINE_ITEMS)}
+        next={{ disabled: state.submitting, onClick: onSubmit,
+                label: state.submitting ? 'Submitting…' : 'Submit Work Order',
+                dataTour:'submit-btn',
+                icon: state.submitting ? <Spinner size={14}/> : <Icon.Check width="16" height="16"/> }}
+      />
+
+      <div className="mt-3 text-right text-xs text-slate-400">Demo · force outcome:
+        {' '}<button onClick={() => onSubmit('period_closed')} className="underline hover:text-slate-700">period_closed</button>
+        {' '}<button onClick={() => onSubmit('error')} className="underline hover:text-slate-700">error</button>
+      </div>
+
+      {state.submitting && (
+        <div className="fixed inset-0 bg-slate-900/40 z-40 flex items-center justify-center animate-fade-in">
+          <Panel className="px-8 py-6 max-w-md w-full mx-4">
+            <div className="flex items-center gap-4 mb-3">
+              <Spinner size={28}/>
+              <div className="font-semibold text-slate-900">Committing to IBM i…</div>
+            </div>
+            <div className="text-xs text-slate-600">Writing WOMSTH/WOMSTI headers, locking inventory, posting to ledger.</div>
+          </Panel>
+        </div>
+      )}
+    </WizardLayout>
+  );
+}
+
+/* ─────────────────────────────────────── SCREEN: TECH ASSIGNMENT */
+
+function TechAssignScreen() {
+  const { state, dispatch } = useApp();
+  const f = state.form;
+  if (!f.woNumber) {
+    return (
+      <WizardLayout title="Assign tech" subtitle="">
+        <Panel className="px-6 py-12 text-center">
+          <Button kind="primary" onClick={() => go(ROUTES.LANDING)}>Back to Dashboard</Button>
+        </Panel>
+      </WizardLayout>
+    );
+  }
+  const techs = [...SEED_TECHS].sort((a, b) =>
+    (a.active_wo_count - b.active_wo_count) ||
+    ((a.last_gps_minutes_ago == null ? 9999 : a.last_gps_minutes_ago) - (b.last_gps_minutes_ago == null ? 9999 : b.last_gps_minutes_ago))
+  );
+  const assign = (tech) => {
+    dispatch({ type:'ASSIGN_TECH', tech });
+    dispatch({ type:'TOAST', toast: { kind:'ok', msg: tech.name + ' assigned · they will see it on next app sync' } });
+    go(ROUTES.SUCCESS);
+  };
+  return (
+    <WizardLayout
+      title="Stage 3 · Tech Assignment"
+      subtitle="In-store techs only — sorted by current WO count, then last GPS recency. Cross-store reassignment not supported (v1.8 store-scoped policy · US-SCHED-001)."
+      banner={<WoBanner woNumber={f.woNumber} customer={f.customer}/>}
+    >
+      <Panel className="overflow-hidden">
+        <div className="divide-y divide-slate-100">
+          {techs.map((t, i) => (
+            <div key={t.id} className="flex items-center justify-between px-5 py-4 hover:bg-slate-50">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-semibold text-sm">{t.name.split(' ').map(p => p[0]).join('')}</div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <div className="font-medium text-sm text-slate-900">{t.name}</div>
+                    {i === 0 && <Badge kind="green">Recommended</Badge>}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-0.5">
+                    <span className="font-mono">{t.active_wo_count} active WO{t.active_wo_count === 1 ? '' : 's'}</span>
+                    {' · '}
+                    GPS {t.last_gps_minutes_ago == null ? '—' : (t.last_gps_minutes_ago + ' min ago')}
+                    {' · '}
+                    <span className="font-mono">{t.phone}</span>
+                  </div>
+                </div>
+              </div>
+              <Button kind="primary" size="sm" onClick={() => assign(t)}>Assign</Button>
+            </div>
+          ))}
+        </div>
+      </Panel>
+
+      <NavRow onBack={() => go(ROUTES.SUBMIT)} backLabel="Back to Submit" next={null}/>
+    </WizardLayout>
+  );
+}
+
+/* ─────────────────────────────────────── SCREEN: SUCCESS */
+
+function SuccessScreen() {
+  const { state, dispatch } = useApp();
+  const f = state.form;
+  const total = f.lineItems.reduce((s,l) => s + (l.pricing && l.pricing.valid ? (l.pricing.ext_price + l.pricing.tax_amt + l.pricing.tire_fee_amt) : 0), 0);
+  const responseHours = (f.customer && f.customer.sla && /(\d+)h/.exec(f.customer.sla)) ? /(\d+)h/.exec(f.customer.sla)[1] : null;
+
+  return (
+    <div className="max-w-2xl mx-auto px-6 py-16">
+      <Panel className="p-10 text-center">
+        <div className="w-20 h-20 rounded-full bg-emerald-100 text-emerald-600 mx-auto mb-5 flex items-center justify-center">
+          <Icon.Check width="40" height="40"/>
+        </div>
+        <h1 className="text-2xl font-bold text-slate-900 mb-1">Saved to FSO</h1>
+        <div className="text-sm text-slate-600 mb-2">Committed and inventory locked. A scheduled 5-minute FSO batch syncs the payload to IBM i.</div>
+        {f.assignedTech && <div className="text-sm text-slate-700 mb-6"><span className="font-medium">{f.assignedTech.name}</span> assigned · they'll see it on next app sync{responseHours ? ' · SLA ' + responseHours + 'h response' : ''}</div>}
+
+        <div className="grid grid-cols-2 gap-4 mb-8 max-w-md mx-auto">
+          <div className="text-left">
+            <div className="text-xs uppercase tracking-wider text-slate-500 font-medium">WO Number</div>
+            <div className="text-xl font-bold text-slate-900 font-mono">{f.woNumber}</div>
+          </div>
+          <div className="text-left">
+            <div className="text-xs uppercase tracking-wider text-slate-500 font-medium">Total</div>
+            <div className="text-xl font-bold text-slate-900">{fmt$(total)}</div>
+          </div>
+          <div className="text-left col-span-2">
+            <div className="text-xs uppercase tracking-wider text-slate-500 font-medium">Customer</div>
+            <div className="text-sm font-medium text-slate-900">{f.customer && f.customer.name}</div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-center gap-3">
+          <Button kind="secondary" onClick={() => go(ROUTES.LANDING)}>Back to Dashboard</Button>
+          <Button kind="primary" onClick={() => { dispatch({ type:'RESET_FORM' }); go(ROUTES.FORM_TYPE); }}>
+            Create Another <Icon.ArrowRight width="16" height="16"/>
+          </Button>
+        </div>
+      </Panel>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────── TOUR */
+
+const TOUR_STEPS = [
+  { route: ROUTES.LANDING,       target: '[data-tour="create-wo"]',        title: 'Start here',          message: 'Click Create Work Order to launch the wizard.' },
+  { route: ROUTES.FORM_TYPE,     target: '[data-tour="form-nw"]',          title: 'Pick a form type',    message: 'NW is the most common — used for national-account customers.' },
+  { route: ROUTES.CUSTOMER,      target: '[data-tour="customer-search"]',  title: 'Find the customer',   message: 'Type a name, account number, or location code. Eligibility badges show in real time.' },
+  { route: ROUTES.HEADER,        target: '[data-tour="store-select"]',     title: 'Pick the store',      message: 'Sales reps filter to that store automatically.' },
+  { route: ROUTES.HEADER,        target: '[data-tour="generate-wo"]',      title: 'Reserve a WO #',      message: 'Generate calls the mock IBM i and allocates a WO number. No inventory is charged yet.' },
+  { route: ROUTES.HEADER_DETAIL, target: '[data-tour="location-section"]', title: 'Fill the details',    message: 'Location, driver, and vehicle info. Defaults are pre-filled from the customer master.' },
+  { route: ROUTES.LINE_ITEMS,    target: '[data-tour="item-search"]',      title: 'Add line items',      message: 'Search the catalog. Each item runs a quick price check and inventory lookup.' },
+  { route: ROUTES.SUBMIT,        target: '[data-tour="submit-btn"]',       title: 'Submit',              message: 'Final commit. Locks inventory and writes the WO to IBM i.' }
+];
+
+function Tour() {
+  const { state, dispatch } = useApp();
+  const hash = useHash();
+  const step = TOUR_STEPS[state.tour.step];
+  const [rect, setRect] = useState(null);
+
+  useLayoutEffect(() => {
+    if (!state.tour.active || !step) { setRect(null); return; }
+    if (step.route !== hash) { setRect(null); return; }
+    let raf;
+    const measure = () => {
+      const el = document.querySelector(step.target);
+      if (el) {
+        const r = el.getBoundingClientRect();
+        setRect({ x:r.left, y:r.top, w:r.width, h:r.height });
+      } else {
+        setRect(null);
+      }
+    };
+    measure();
+    const onScroll = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(measure); };
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onScroll);
+    const interval = setInterval(measure, 400);
+    return () => { window.removeEventListener('scroll', onScroll, true); window.removeEventListener('resize', onScroll); cancelAnimationFrame(raf); clearInterval(interval); };
+  }, [state.tour.active, state.tour.step, hash, step]);
+
+  if (!state.tour.active || !step) return null;
+
+  const onSameRoute = step.route === hash;
+  const pad = 6;
+  const tipTop = rect ? Math.min(window.innerHeight - 220, rect.y + rect.h + 14) : 100;
+  const tipLeft = rect ? Math.min(window.innerWidth - 360, Math.max(16, rect.x)) : 16;
+  const isLast = state.tour.step >= TOUR_STEPS.length - 1;
+
+  return (
+    <Fragment>
+      <svg style={{ position:'fixed', inset:0, width:'100vw', height:'100vh', zIndex:9000, pointerEvents:'none' }}>
+        <defs>
+          <mask id="tour-mask">
+            <rect width="100%" height="100%" fill="white"/>
+            {rect && onSameRoute && (
+              <rect x={rect.x - pad} y={rect.y - pad} width={rect.w + pad*2} height={rect.h + pad*2} rx="8" fill="black"/>
+            )}
+          </mask>
+        </defs>
+        <rect width="100%" height="100%" fill="rgba(15,23,42,0.55)" mask="url(#tour-mask)"/>
+      </svg>
+      {rect && onSameRoute && (
+        <div style={{ position:'fixed', top: rect.y - pad - 2, left: rect.x - pad - 2, width: rect.w + pad*2 + 4, height: rect.h + pad*2 + 4, borderRadius: 10, border:'3px solid #C8102E', zIndex:9001, pointerEvents:'none', boxShadow:'0 0 0 4px rgba(200,16,46,0.15)' }} />
+      )}
+      <div style={{ position:'fixed', top: tipTop, left: tipLeft, zIndex:9002, width: 340 }} className="bg-white rounded-lg shadow-2xl border border-slate-200 p-4 animate-slide-up">
+        <div className="flex items-start justify-between mb-2">
+          <div className="text-xs font-semibold uppercase tracking-wider text-brand-600">Tour · Step {state.tour.step + 1} of {TOUR_STEPS.length}</div>
+          <button onClick={() => dispatch({ type:'TOUR_DISMISS' })} className="text-slate-400 hover:text-slate-700"><Icon.X width="16" height="16"/></button>
+        </div>
+        <div className="font-semibold text-sm text-slate-900 mb-1">{step.title}</div>
+        <div className="text-sm text-slate-600 mb-4">{step.message}</div>
+        {!onSameRoute && (
+          <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1.5 mb-3 flex items-start gap-1.5">
+            <Icon.AlertTriangle width="12" height="12" className="mt-0.5 flex-shrink-0"/>
+            <span>This step lives on a different screen — navigate there to see it highlighted.</span>
+          </div>
+        )}
+        <div className="flex items-center justify-between">
+          <Button kind="ghost" size="sm" onClick={() => dispatch({ type:'TOUR_DISMISS' })}>Skip tour</Button>
+          <div className="flex items-center gap-2">
+            <Button kind="secondary" size="sm" onClick={() => dispatch({ type:'TOUR_BACK' })} disabled={state.tour.step === 0}>Back</Button>
+            {isLast
+              ? <Button kind="primary" size="sm" onClick={() => dispatch({ type:'TOUR_DISMISS' })}>Done</Button>
+              : <Button kind="primary" size="sm" onClick={() => dispatch({ type:'TOUR_NEXT' })}>Got it · Next</Button>
+            }
+          </div>
+        </div>
+      </div>
+    </Fragment>
+  );
+}
+
+function TourButton() {
+  const { state, dispatch } = useApp();
+  if (state.tour.active) return null;
+  return (
+    <button
+      onClick={() => dispatch({ type:'TOUR_START' })}
+      className="fixed bottom-5 right-5 z-30 inline-flex items-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-full shadow-xl text-sm font-medium transition-colors"
+      title="Show me the flow"
+    >
+      <Icon.Sparkles width="16" height="16"/> Show me the flow
+    </button>
+  );
+}
+
+/* ─────────────────────────────────────── TOAST */
+
+function Toast() {
+  const { state, dispatch } = useApp();
+  useEffect(() => {
+    if (!state.toast) return;
+    const t = setTimeout(() => dispatch({ type:'CLEAR_TOAST' }), 3200);
+    return () => clearTimeout(t);
+  }, [state.toast]);
+  if (!state.toast) return null;
+  const kind = state.toast.kind || 'ok';
+  return (
+    <div className="fixed top-20 right-5 z-50 toast">
+      <Panel className={cx('px-4 py-3 shadow-xl flex items-center gap-3', kind === 'ok' ? 'bg-emerald-50 border-emerald-200' : 'bg-rose-50 border-rose-200')}>
+        {kind === 'ok' ? <Icon.Check width="18" height="18" className="text-emerald-600"/> : <Icon.AlertTriangle width="18" height="18" className="text-rose-600"/>}
+        <div className="text-sm font-medium text-slate-900">{state.toast.msg}</div>
+      </Panel>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────── APP */
+
+function App() {
+  const [state, dispatch] = useReducer(reducer, initialState);
+  const hash = useHash();
+
+  useEffect(() => { window.__demoState = state; }, [state]);
+
+  const ctx = useMemo(() => ({ state, dispatch }), [state]);
+
+  let Screen;
+  switch (hash) {
+    case ROUTES.FORM_TYPE:     Screen = FormTypeScreen; break;
+    case ROUTES.CUSTOMER:      Screen = CustomerSearchScreen; break;
+    case ROUTES.HEADER:        Screen = HeaderFieldsScreen; break;
+    case ROUTES.HEADER_DETAIL: Screen = HeaderDetailScreen; break;
+    case ROUTES.LINE_ITEMS:    Screen = LineItemsScreen; break;
+    case ROUTES.SUBMIT:        Screen = SubmitScreen; break;
+    case ROUTES.ASSIGN_TECH:   Screen = TechAssignScreen; break;
+    case ROUTES.SUCCESS:       Screen = SuccessScreen; break;
+    default:                   Screen = Landing;
+  }
+
+  return (
+    <AppCtx.Provider value={ctx}>
+      <TopBar/>
+      <StepIndicator hash={hash} woAllocated={!!state.form.woNumber}/>
+      <Screen/>
+      <Toast/>
+      <TourButton/>
+      <MissingFieldsModal/>
+      <Tour/>
+    </AppCtx.Provider>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+  </script>
+</body>
+</html>
